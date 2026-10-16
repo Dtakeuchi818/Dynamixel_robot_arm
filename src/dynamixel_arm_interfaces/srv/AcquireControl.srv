@@ -1,0 +1,9 @@
+# ownerはログで識別できる一意な名前にする。
+string owner
+string mode
+float32 timeout_sec
+---
+bool accepted
+string token
+string message
+

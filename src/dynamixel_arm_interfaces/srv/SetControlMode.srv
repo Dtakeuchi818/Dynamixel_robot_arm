@@ -1,0 +1,7 @@
+# 制御権を持つ呼出元だけがモードを変更できる。
+string token
+string mode
+---
+bool success
+string message
+

@@ -1,0 +1,6 @@
+# これはソフトウェア停止であり、物理非常停止の代替ではない。
+string reason
+---
+bool success
+string message
+

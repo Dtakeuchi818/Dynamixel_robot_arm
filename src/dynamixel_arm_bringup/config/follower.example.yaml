@@ -1,0 +1,22 @@
+# これは構造例であり、ID・ポート・原点・向き・可動域は実機で必ず確認する。
+arm:
+  name: follower
+  role: follower
+  read_only: false
+  # 現在角を目標値へコピーした後にTorque ONする。
+  torque_on_activate: true
+  bus_watchdog_ms: 200
+bus:
+  port: /dev/ttyUSB0
+  baudrate: 3000000
+  protocol_version: 2.0
+  read_timeout_ms: 20
+joints:
+  # expected_model_numberはXM430/XM540の型番確定後に設定する。
+  - {name: joint_1, id: 1, model: XM540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit: -3.14, upper_limit: 3.14, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
+  - {name: joint_2, id: 2, model: XM540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit: -1.57, upper_limit: 1.57, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
+  - {name: joint_3, id: 3, model: XM540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit: -2.20, upper_limit: 2.20, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
+  - {name: joint_4, id: 4, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit: -3.14, upper_limit: 3.14, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+  - {name: joint_5, id: 5, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit: -2.00, upper_limit: 2.00, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+  - {name: joint_6, id: 6, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit: -3.14, upper_limit: 3.14, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+  - {name: gripper_joint, id: 7, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit: 0.00, upper_limit: 0.80, velocity_limit: 1.0, max_command_step: 0.03, effort_per_ampere: 1.0}

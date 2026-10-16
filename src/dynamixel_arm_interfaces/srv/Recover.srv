@@ -1,0 +1,6 @@
+# FAULT原因を除去した後、オペレータが明示的に復旧を要求する。
+string requester
+---
+bool success
+string message
+

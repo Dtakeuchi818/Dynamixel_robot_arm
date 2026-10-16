@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Pythonドライバとros2_controlをROSトピックで接続する。
+    プラグイン名は導入するtopic_based_hardware_interfacesの版に合わせて確認すること。
+  -->
+  <xacro:macro name="arm_ros2_control" params="name command_topic state_topic">
+    <ros2_control name="${name}" type="system">
+      <hardware>
+        <plugin>topic_based_ros2_control/TopicBasedSystem</plugin>
+        <param name="joint_commands_topic">${command_topic}</param>
+        <param name="joint_states_topic">${state_topic}</param>
+      </hardware>
+      <!-- ROS 2ディストリビューション間のxacro互換性を優先して明示列挙する。 -->
+      <joint name="joint_1"><command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/><state_interface name="effort"/></joint>
+      <joint name="joint_2"><command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/><state_interface name="effort"/></joint>
+      <joint name="joint_3"><command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/><state_interface name="effort"/></joint>
+      <joint name="joint_4"><command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/><state_interface name="effort"/></joint>
+      <joint name="joint_5"><command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/><state_interface name="effort"/></joint>
+      <joint name="joint_6"><command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/><state_interface name="effort"/></joint>
+      <joint name="gripper_joint"><command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/><state_interface name="effort"/></joint>
+    </ros2_control>
+  </xacro:macro>
+</robot>
