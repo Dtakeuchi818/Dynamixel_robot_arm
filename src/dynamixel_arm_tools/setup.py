@@ -14,10 +14,11 @@ setup(
     zip_safe=True,
     maintainer="Dynamixel Arm Maintainer",
     maintainer_email="maintainer@example.com",
-    description="Dynamixelアームの設定検査とバス走査ツール",
+    description="Dynamixelアームの設定検査、バス走査、RViz可視化ツール",
     license="Apache-2.0",
     entry_points={"console_scripts": [
         "scan_bus = dynamixel_arm_tools.scan_bus:main",
         "inspect_config = dynamixel_arm_tools.inspect_config:main",
+        "simulation_visualizer = dynamixel_arm_tools.simulation_visualizer:main",
     ]},
 )

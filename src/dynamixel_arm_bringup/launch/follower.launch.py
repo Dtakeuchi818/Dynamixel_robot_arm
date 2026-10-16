@@ -1,7 +1,8 @@
-"""フォロワー実機、制御権管理、ros2_controlをまとめて起動する。"""
+"""フォロワー実機または簡易シミュレータと制御系をまとめて起動する。"""
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -11,6 +12,9 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description() -> LaunchDescription:
     config_file = LaunchConfiguration("config_file")
     use_fake = LaunchConfiguration("use_fake_transport")
+    use_simulator = LaunchConfiguration("use_simulator")
+    simulator_config_file = LaunchConfiguration("simulator_config_file")
+    simulator_speed_scale = LaunchConfiguration("simulator_speed_scale")
     initial_mode = LaunchConfiguration("initial_mode")
     description_file = PathJoinSubstitution(
         [FindPackageShare("dynamixel_arm_description"), "urdf", "arm.urdf.xacro"]
@@ -40,6 +44,21 @@ def generate_launch_description() -> LaunchDescription:
                 "config_file": config_file,
                 "use_fake_transport": ParameterValue(use_fake, value_type=bool),
             }],
+            condition=UnlessCondition(use_simulator),
+        ),
+        Node(
+            package="dynamixel_arm_driver",
+            executable="joint_command_simulator",
+            namespace="follower",
+            output="screen",
+            parameters=[
+                simulator_config_file,
+                {
+                    "config_file": config_file,
+                    "speed_scale": ParameterValue(simulator_speed_scale, value_type=float),
+                },
+            ],
+            condition=IfCondition(use_simulator),
         ),
         Node(
             package="dynamixel_arm_control",
@@ -98,6 +117,23 @@ def generate_launch_description() -> LaunchDescription:
             description="校正済みフォロワー設定ファイル",
         ),
         DeclareLaunchArgument("use_fake_transport", default_value="false"),
+        DeclareLaunchArgument(
+            "use_simulator",
+            default_value="false",
+            description="Dynamixelへ接続せず簡易関節シミュレータを使用する",
+        ),
+        DeclareLaunchArgument(
+            "simulator_config_file",
+            default_value=PathJoinSubstitution([
+                FindPackageShare("dynamixel_arm_bringup"), "config", "simulator.yaml"
+            ]),
+            description="簡易シミュレータのROSパラメータ設定",
+        ),
+        DeclareLaunchArgument(
+            "simulator_speed_scale",
+            default_value="1.0",
+            description="簡易シミュレータの速度倍率",
+        ),
         DeclareLaunchArgument("initial_mode", default_value="HOLD"),
         *nodes,
     ])

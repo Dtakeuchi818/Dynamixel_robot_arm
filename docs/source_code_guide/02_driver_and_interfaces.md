@@ -324,3 +324,42 @@ ROS 2を初期化し、コールバックをspinし、例外やCtrl+Cで抜け�
 - read-only書込み防止と関節範囲clamp
 
 この境界により、ROS 2ノードを使わない校正ツールや将来の別middlewareでもcoreを再利用できます。
+
+## `joint_command_simulator.py`
+
+`JointCommandSimulator`は、`MotorIoNode`と同じcommand／state topicへ接続する実機非接続ノードです。Dynamixelレジスタを模擬する`FakeTransport`とは異なり、最終位置指令へ現在角を追従させ、RobotModelとTFを実際に動かすことを目的とします。
+
+### パラメータと設定読込み
+
+`config_file`、`update_rate_hz`、`speed_scale`、`max_time_step_sec`と、command／state／applied commandの3 topicを宣言します。アームYAMLは実機portへ接続するためではなく、関節名、上下限、速度上限を取得するために読みます。
+
+更新周波数、速度倍率、最大時間刻みはすべて正値でなければ起動を拒否します。関節設定は名前をキーとする辞書へ変換し、周期処理で高速に参照できるようにします。
+
+### 初期状態
+
+標準7関節では、全軸0 radの特異姿勢を避けるため`[0.0, -0.5, 0.8, 0.0, -0.3, 0.0, 0.0]` radを`initial_positions`の既定値にします。別の関節構成では全軸0 radです。配列長がYAMLの関節数と異なる場合や非有限値を含む場合は起動を拒否し、各初期値を関節上下限へclampします。現在位置と目標位置を同じ値で初期化し、速度は0にします。
+
+### `_on_command()`
+
+`JointState.name`と`position`の長さ、空指令、重複関節名、未知関節、NaN／無限大を検査します。正常な指令だけを関節上下限へclampして`_target`へ保存します。
+
+部分関節指令では、指定されなかった関節の目標を変更しません。受理後は全7関節の目標を`applied_joint_command`へ発行するため、RVizの数値表示や収録側は現在の目標全体を確認できます。
+
+### `_update()`
+
+timerの実経過時間を`monotonic()`で求め、`max_time_step_sec`以下へ制限します。PCが一時停止した後に、非常に大きな1ステップで目標へ飛ぶことを避けるためです。
+
+各関節の1周期移動量は次の式です。
+
+```text
+max_step = velocity_limit × speed_scale × elapsed_time
+step = clamp(target - current, -max_step, +max_step)
+current = current + step
+velocity = step / elapsed_time
+```
+
+更新後の全関節について位置、速度、effort=0を`hardware/joint_states`へ発行します。加速度、トルク、重力、摩擦などは計算しません。
+
+### 実機ドライバとの排他起動
+
+`follower.launch.py`の`use_simulator`条件により、`motor_io_node`とこのノードは同時に起動しません。両方が同じhardware stateを発行したり、同じ指令を取り合ったりすることを防ぎます。

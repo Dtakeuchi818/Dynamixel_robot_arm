@@ -27,6 +27,7 @@
 dynamixel_arm_core
   ↑
 dynamixel_arm_driver ───────→ Dynamixel実機
+  └─ joint_command_simulator → 模擬関節状態 → TF / RViz2
   ↑
 dynamixel_arm_control ← dynamixel_arm_interfaces
   ↑               ↑
@@ -144,6 +145,7 @@ YAML、URDF、SRDF、ros2_control、MoveIt、リーダー写像、LeRobot側の�
 | `msg/ArmStatus.msg` | [02_driver_and_interfaces.md](02_driver_and_interfaces.md#armstatusmsg) |
 | `srv/*.srv` | [02_driver_and_interfaces.md](02_driver_and_interfaces.md#サービス定義) |
 | `motor_io_node.py` | [02_driver_and_interfaces.md](02_driver_and_interfaces.md#motor_io_nodepy) |
+| `joint_command_simulator.py` | [02_driver_and_interfaces.md](02_driver_and_interfaces.md#joint_command_simulatorpy) |
 
 ### 制御
 
@@ -162,9 +164,10 @@ YAML、URDF、SRDF、ros2_control、MoveIt、リーダー写像、LeRobot側の�
 | `arm.urdf.xacro`, `arm_ros2_control.xacro` | [04_description_and_moveit.md](04_description_and_moveit.md) |
 | description／MoveItのYAML、SRDF、RViz | [04_description_and_moveit.md](04_description_and_moveit.md) |
 | `keyboard_servo.py`, `gamepad_servo.py` | [05_teleop_api_tools.md](05_teleop_api_tools.md) |
+| `simulation_visualizer.py` | [05_teleop_api_tools.md](05_teleop_api_tools.md#simulation_visualizerpy) |
 | `dynamixel_arm_api/client.py`, `types.py` | [05_teleop_api_tools.md](05_teleop_api_tools.md) |
 | `scan_bus.py`, `inspect_config.py` | [05_teleop_api_tools.md](05_teleop_api_tools.md) |
-| 全`*.launch.py` | [06_launch_and_build.md](06_launch_and_build.md) |
+| 全`*.launch.py`（`keyboard_simulator.launch.py`を含む） | [06_launch_and_build.md](06_launch_and_build.md) |
 | 全`setup.py`, `setup.cfg`, `package.xml`, `CMakeLists.txt` | [06_launch_and_build.md](06_launch_and_build.md) |
 
 ## `__init__.py`と`resource/`ファイル

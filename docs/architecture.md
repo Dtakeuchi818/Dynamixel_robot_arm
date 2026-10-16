@@ -8,13 +8,15 @@ LeRobot/VLA（別ディレクトリ）
         ▼
 dynamixel_arm_api ───────────────┐
                                  ▼
-MoveIt ─ ros2_control ─┐   command_router ─ motor_io ─ Dynamixel
-leader_mapper ─────────┤          ▲              │
-replay / calibration ──┘      mode_manager       ▼
-                                            joint states
+MoveIt ─ ros2_control ─┐
+leader_mapper ─────────┼─→ command_router ─┬─→ motor_io ─→ Dynamixel
+replay / calibration ──┘          ▲         └─→ joint simulator
+                                  │                    │
+                            mode_manager               ▼
+                                                joint states ─→ TF / RViz2
 ```
 
-`dynamixel_arm_core` はROSに依存しません。`dynamixel_arm_driver`だけがシリアルポートを所有し、ほかの機能はトピック経由で状態を読み、指令を送ります。このため通信方式、入力装置、学習器を個別に交換できます。
+`dynamixel_arm_core` はROSに依存しません。実機使用時は`dynamixel_arm_driver`の`motor_io_node`だけがシリアルポートを所有し、ほかの機能はトピック経由で状態を読み、指令を送ります。実機なし確認では、同じhardware topicを`joint_command_simulator`へ差し替えます。このため通信方式、入力装置、学習器を個別に交換できます。
 
 ## 制御モード
 
@@ -39,7 +41,7 @@ replay / calibration ──┘      mode_manager       ▼
 - 新しい入力装置: `commands/*` の新規入力とモードを追加
 - 新しいモータ通信: `Transport` を実装し、`DynamixelBus`へ注入
 - 力覚・電流制御: 独立コントローラとして追加し、モード管理へ登録
-- シミュレータ: FakeTransportまたは別ros2_control hardwareを使用
+- シミュレータ: `joint_command_simulator`で結合確認し、物理挙動が必要ならGazebo等へ交換
 - 記録・再生: 観測と適用済み指令をrosbag2または専用形式へ保存
 
 関節名は `joint_1`～`joint_6`、`gripper_joint` を安定した外部契約とし、表示上の名前変更はアダプタ側で行います。

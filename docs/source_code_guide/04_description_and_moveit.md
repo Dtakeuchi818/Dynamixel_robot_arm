@@ -181,6 +181,12 @@ RViz2の初期画面を定義します。
 
 このファイルは見た目だけを定義し、関節状態topicの変換は`robot_state_publisher`が担当します。
 
+### `rviz/keyboard_simulator.rviz`
+
+実機なしキーボード確認用の表示設定です。RobotModelはnamespace付きの`/follower/robot_description`を読み、Fixed Frameを`base_link`にします。
+
+全リンクのTF座標軸、特に大きく表示した`tool0` Axes、`/follower/simulator/markers`のMarkerArrayをRobotModelへ重ねます。MarkerArrayには手先球、軌跡、並進／回転指令矢印、関節指令値が含まれます。Orbit viewはアーム全体を見渡せる距離と注視点から開始します。
+
 ## `arm.srdf`
 
 URDFが物理構造を表すのに対し、SRDFはMoveIt向けの意味構造を表します。

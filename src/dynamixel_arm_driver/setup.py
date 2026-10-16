@@ -14,8 +14,10 @@ setup(
     zip_safe=True,
     maintainer="Dynamixel Arm Maintainer",
     maintainer_email="maintainer@example.com",
-    description="DynamixelアームのROS 2入出力ノード",
+    description="DynamixelアームのROS 2入出力ノードと簡易関節シミュレータ",
     license="Apache-2.0",
-    entry_points={"console_scripts": ["motor_io_node = dynamixel_arm_driver.motor_io_node:main"]},
+    entry_points={"console_scripts": [
+        "motor_io_node = dynamixel_arm_driver.motor_io_node:main",
+        "joint_command_simulator = dynamixel_arm_driver.joint_command_simulator:main",
+    ]},
 )
-

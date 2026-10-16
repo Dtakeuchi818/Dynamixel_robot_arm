@@ -1,0 +1,73 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Ground grid
+      Enabled: true
+      Plane: XY
+      Cell Size: 0.1
+      Color: 90; 90; 90
+    - Class: rviz_default_plugins/RobotModel
+      Name: Simulated arm
+      Enabled: true
+      Visual Enabled: true
+      Collision Enabled: false
+      Alpha: 0.85
+      Description Topic:
+        Value: /follower/robot_description
+    - Class: rviz_default_plugins/TF
+      Name: Link TF axes
+      Enabled: true
+      Frame Timeout: 15
+      Marker Scale: 0.12
+      Show Arrows: true
+      Show Axes: true
+      Show Names: false
+      Frames:
+        All Enabled: true
+      Tree: {}
+      Update Interval: 0
+    - Class: rviz_default_plugins/Axes
+      Name: tool0 axes
+      Enabled: true
+      Reference Frame: tool0
+      Length: 0.16
+      Radius: 0.008
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Commands and tool path
+      Enabled: true
+      Marker Topic:
+        Value: /follower/simulator/markers
+      Namespaces:
+        angular_command: true
+        command_values: true
+        current_tool: true
+        linear_command: true
+        tool_path: true
+  Global Options:
+    Fixed Frame: base_link
+    Background Color: 35; 38; 43
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.35
+      Focal Point:
+        X: 0.0
+        Y: 0.0
+        Z: 0.35
+      Pitch: 0.45
+      Yaw: 0.75
+Window Geometry:
+  Width: 1440
+  Height: 900

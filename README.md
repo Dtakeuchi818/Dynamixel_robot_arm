@@ -22,16 +22,9 @@ LeRobot / VLA（別ワークスペース）
     └────────────── Leader follower
         │
         ▼
-  motor_io_node ──── ROS 2とDynamixelBusの橋渡し
-        │
-        ▼
-  DynamixelBus ───── 制限、単位変換、同期読書き
-        │
-        ▼
-  Transport ──────── Dynamixel SDKまたはFakeTransport
-        │
-        ▼
-  XM430 / XM540 × 7
+  motor_io_node ── DynamixelBus ── Transport ── XM430 / XM540 × 7
+        または
+  joint_command_simulator ── 速度制限付き模擬状態 ── TF / RViz2
 ```
 
 ## 2. ディレクトリ構成
@@ -77,7 +70,7 @@ ROSに依存しない最下層のPythonライブラリです。別のミドル�
 
 ### 2.2 `dynamixel_arm_driver`
 
-`motor_io_node.py`がシリアルポートを排他的に所有し、`DynamixelBus`とROS 2を接続します。
+実機使用時は`motor_io_node.py`がシリアルポートを排他的に所有し、`DynamixelBus`とROS 2を接続します。実機なし確認では`joint_command_simulator.py`へ差し替え、同じ最終指令トピックから模擬関節状態を生成します。
 
 主な処理は以下です。
 
@@ -87,6 +80,8 @@ ROSに依存しない最下層のPythonライブラリです。別のミドル�
 - 接続時に現在角を目標値へ設定してからTorque ON
 - リーダー設定ではTorque OFFを強制
 - 電流、温度、電圧、ハードウェアエラーをdiagnosticsへ配信
+
+`joint_command_simulator.py`は動力学を持たない簡易シミュレータです。関節範囲を適用した目標へ、設定上の速度上限に従って現在角を近づけます。MoveIt、ros2_control、CommandRouter、TF、RViz2の結合確認に使用します。
 
 ### 2.3 `dynamixel_arm_interfaces`
 
@@ -178,10 +173,12 @@ LeRobotなど、別プロジェクトへ公開するMoveIt非依存のPython API
 |---|---|
 | `config/follower.example.yaml` | フォロワーの通信・関節・安全設定例 |
 | `config/leader.example.yaml` | 読取専用リーダーの設定例 |
+| `config/simulator.yaml` | 簡易シミュレータの初期姿勢・更新周期設定 |
 | `launch/follower.launch.py` | フォロワー、制御管理、ros2_control、TF |
 | `launch/leader.launch.py` | リーダーをTorque OFFで起動 |
 | `launch/leader_follower.launch.py` | リーダー追従による直接教示 |
 | `launch/keyboard_servo.launch.py` | フォロワー＋MoveIt Servo＋キーボード |
+| `launch/keyboard_simulator.launch.py` | 実機なしキーボード操作＋MoveIt Servo＋RViz2 |
 | `launch/gamepad_servo.launch.py` | フォロワー＋MoveIt Servo＋ゲームパッド |
 | `launch/lerobot_ready.launch.py` | LeRobot収録用にリーダーとフォロワーを起動 |
 
@@ -193,12 +190,15 @@ LeRobotなど、別プロジェクトへ公開するMoveIt非依存のPython API
 |---|---|
 | `scan_bus.py` | Torqueへ触れず、IDとモデル番号を探索 |
 | `inspect_config.py` | 実機へ接続せずYAML設定を読込み・表示 |
+| `simulation_visualizer.py` | 手先、軌跡、速度矢印、関節指令値をRViz Marker化 |
 
 ### 2.11 `docs`
 
 - `architecture.md`: 依存方向、制御モード、拡張点
 - `interfaces.md`: ROSトピック、サービス、モード対応
 - `safety.md`: 初回接続順序、安全機能、別途必要な設備
+- `simulation.md`: 実機なしキーボード可視化の起動・表示・診断方法
+- `source_code_guide/`: 全プログラムを処理ブロック単位で説明する資料
 
 ## Launchファイル詳細
 
@@ -206,10 +206,11 @@ LeRobotなど、別プロジェクトへ公開するMoveIt非依存のPython API
 
 | パッケージ／launch | 主な用途 | 公開引数 |
 |---|---|---|
-| `dynamixel_arm_bringup/follower.launch.py` | フォロワー実機とros2_controlを起動 | あり |
+| `dynamixel_arm_bringup/follower.launch.py` | フォロワー実機または簡易シミュレータとros2_controlを起動 | あり |
 | `dynamixel_arm_bringup/leader.launch.py` | Torque OFFリーダーを起動 | あり |
 | `dynamixel_arm_bringup/leader_follower.launch.py` | リーダーからフォロワーへの直接教示 | あり |
 | `dynamixel_arm_bringup/keyboard_servo.launch.py` | MoveIt Servoとキーボードを一括起動 | なし |
+| `dynamixel_arm_bringup/keyboard_simulator.launch.py` | 実機なしでキーボード指令をRViz2表示 | あり |
 | `dynamixel_arm_bringup/gamepad_servo.launch.py` | MoveIt ServoとDualShock 4を一括起動 | なし |
 | `dynamixel_arm_bringup/lerobot_ready.launch.py` | LeRobot収録用に2台のアームを起動 | なし |
 | `dynamixel_arm_description/display.launch.py` | MoveItなしのRViz2表示 | あり |
@@ -226,7 +227,7 @@ ros2 launch <パッケージ名> <launchファイル名> --show-args
 
 ### `follower.launch.py`
 
-フォロワー用Dynamixelドライバ、制御モード管理、指令ルーター、ros2_control、TF配信、各コントローラをまとめて起動します。
+フォロワー用Dynamixelドライバまたは簡易シミュレータ、制御モード管理、指令ルーター、ros2_control、TF配信、各コントローラをまとめて起動します。
 
 ```bash
 ros2 launch dynamixel_arm_bringup follower.launch.py \
@@ -238,6 +239,7 @@ ros2 launch dynamixel_arm_bringup follower.launch.py \
 #### 起動する主要ノード
 
 - `/follower/motor_io`: Dynamixel実機入出力
+- `/follower/joint_command_simulator`: `use_simulator=true`時の模擬関節入出力
 - `/follower/mode_manager`: 制御モードと制御権管理
 - `/follower/command_router`: 指令元選択
 - `/follower/controller_manager`: ros2_control
@@ -250,6 +252,9 @@ ros2 launch dynamixel_arm_bringup follower.launch.py \
 |---|---|---|---|
 | `config_file` | path | パッケージ内の`follower.example.yaml` | フォロワー通信・関節設定。実機では校正済みファイルを必ず指定する |
 | `use_fake_transport` | bool | `false` | `true`ならシリアルポートを開かずFakeTransportを使う |
+| `use_simulator` | bool | `false` | `true`なら`motor_io_node`を起動せず、指令追従型の簡易シミュレータを使う |
+| `simulator_config_file` | path | パッケージ内の`simulator.yaml` | 初期姿勢、更新周期、最大時間刻みを記載したROSパラメータYAML |
+| `simulator_speed_scale` | float | `1.0` | 簡易シミュレータでYAMLの速度上限へ掛ける倍率 |
 | `initial_mode` | string | `HOLD` | 起動時制御モード。`HOLD`、`MOVEIT_SERVO`、`MOVEIT_PLAN`など |
 
 #### 主な接続
@@ -337,6 +342,33 @@ ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
 ```
 
 キーボード入力先は`/servo_node/delta_twist_cmds`および`/servo_node/delta_joint_cmds`です。
+
+### `keyboard_simulator.launch.py`
+
+Dynamixelへ接続せず、キーボード、MoveIt Servo、ros2_control、CommandRouter、簡易関節シミュレータ、TF、補助Marker、RViz2を一括起動します。Servo開始サービスも既定で自動的に呼びます。
+
+```bash
+ros2 launch dynamixel_arm_bringup keyboard_simulator.launch.py
+```
+
+#### 引数
+
+| 引数 | 型 | 既定値 | 説明 |
+|---|---|---|---|
+| `config_file` | path | `follower.example.yaml` | 関節名、可動域、速度上限を読む設定 |
+| `use_rviz` | bool | `true` | RViz2を起動する |
+| `start_keyboard` | bool | `true` | launch内でキーボードノードを起動する |
+| `auto_start_servo` | bool | `true` | `/servo_node/start_servo`を自動的に呼ぶ |
+| `simulator_config_file` | path | `simulator.yaml` | 初期姿勢、更新周期などのシミュレータ設定 |
+| `simulator_speed_scale` | float | `1.0` | 模擬関節速度の倍率 |
+
+端末からlaunch配下へキー入力が渡らない場合は、次のように起動します。
+
+```bash
+ros2 launch dynamixel_arm_bringup keyboard_simulator.launch.py start_keyboard:=false
+```
+
+その後、別の操作用ターミナルで`keyboard_servo`を起動してください。RViz2ではRobotModelと全TF軸に加え、緑の手先球、青の軌跡、赤／紫の速度指令矢印、関節目標値を表示します。詳細は[`docs/simulation.md`](docs/simulation.md)を参照してください。
 
 ### `gamepad_servo.launch.py`
 
@@ -1576,6 +1608,8 @@ ros2 launch dynamixel_arm_bringup leader_follower.launch.py \
 
 ## 20. MoveIt Servo＋キーボード
 
+実機なしで先に経路を確認する場合は、[`keyboard_simulator.launch.py`](docs/simulation.md)を使用してください。以下は実機を動かす手順です。
+
 実機では校正済み設定を明示するため、初回はまとめlaunchではなく分割起動します。
 
 ### ターミナル1: フォロワー
@@ -1817,6 +1851,19 @@ ros2 control list_controllers \
 - URDFのjoint axis
 - URDFのjoint origin
 - リンク寸法
+
+### 簡易シミュレータで指令値は変わるがアームが動かない
+
+次の順にtopicを確認します。
+
+```bash
+ros2 topic echo /follower/hardware/joint_commands
+ros2 topic echo /follower/applied_joint_command
+ros2 topic echo /follower/hardware/joint_states
+ros2 topic echo /follower/joint_states
+```
+
+詳しい切り分けは[`docs/simulation.md`](docs/simulation.md)を参照してください。
 
 ## 26. 実機投入前に確定する項目
 

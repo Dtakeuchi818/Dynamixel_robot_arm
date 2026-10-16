@@ -13,6 +13,9 @@
 ```python
 config_file = LaunchConfiguration("config_file")
 use_fake = LaunchConfiguration("use_fake_transport")
+use_simulator = LaunchConfiguration("use_simulator")
+simulator_config_file = LaunchConfiguration("simulator_config_file")
+simulator_speed_scale = LaunchConfiguration("simulator_speed_scale")
 initial_mode = LaunchConfiguration("initial_mode")
 ```
 
@@ -44,9 +47,9 @@ launch時にxacroコマンドを実行し、展開後XMLをROSパラメータ`ro
 
 ### 起動するNode群
 
-#### 1. `motor_io_node`
+#### 1. `motor_io_node`または`joint_command_simulator`
 
-namespace `/follower`で起動し、config pathとFake選択を渡します。相対topicは`/follower/hardware/...`へ展開されます。
+`use_simulator=false`では`UnlessCondition`により`motor_io_node`をnamespace `/follower`で起動し、config pathとFake選択を渡します。`use_simulator=true`では`IfCondition`により`joint_command_simulator`へ差し替え、config pathと速度倍率を渡します。両者は同じhardware topicを使用しますが、同時には起動しません。
 
 #### 2. `mode_manager`
 
@@ -78,7 +81,7 @@ gripper_controller
 
 ### launch引数宣言
 
-`config_file`の既定値はbringup package内の`follower.example.yaml`です。`use_fake_transport=false`、`initial_mode=HOLD`が既定です。
+`config_file`の既定値はbringup package内の`follower.example.yaml`です。`use_fake_transport=false`、`use_simulator=false`、`simulator_config_file=config/simulator.yaml`、`simulator_speed_scale=1.0`、`initial_mode=HOLD`が既定です。シミュレータNodeにはROSパラメータYAMLを先に、launch引数によるconfig pathと速度倍率を後に渡すため、後者が同名値を上書きします。
 
 `LaunchDescription`へDeclareLaunchArgumentを先に、Node群を後に展開して返します。
 
@@ -151,6 +154,21 @@ keyboard_servo node（keyboard.yaml）
 このlaunch自身は引数を宣言せず、follower子launchにはinitial_modeだけを渡します。実機configやFake選択を親から変えたい場合は、明示的な引数転送を追加する必要があります。
 
 MoveIt Servoだけでも運動学設定を持ちますが、planning scene等のためmove_groupも一緒に起動しています。
+
+## `keyboard_simulator.launch.py`
+
+実機なしの可視化に必要な構成を1つにまとめます。
+
+1. `follower.launch.py`へ`use_simulator=true`、`initial_mode=MOVEIT_SERVO`、速度倍率を渡す。
+2. `move_group.launch.py`と`servo.launch.py`をincludeする。
+3. `start_keyboard=true`なら、設定YAML付きのkeyboard nodeを起動する。
+4. `simulation_visualizer`を起動する。
+5. `use_rviz=true`なら`keyboard_simulator.rviz`でRViz2を起動する。
+6. `auto_start_servo=true`なら、3秒後に`ros2 service call /servo_node/start_servo`を別processで実行する。
+
+Servo開始を`TimerAction`で少し遅らせるのは、servo nodeのservice生成前にCLIを開始しないためです。ROS CLIはserviceが利用可能になるまで待ち、成功後に終了します。
+
+公開引数はアームconfig、シミュレータparameter config、RViz／keyboard／Servo自動開始の有無、シミュレータ速度倍率です。launch配下へstdinが渡らない環境では`start_keyboard=false`とし、別ターミナルでkeyboard nodeを実行します。
 
 ## `gamepad_servo.launch.py`
 
@@ -245,6 +263,10 @@ port: /dev/ttyUSB1
 
 関節名はフォロワーと同じにし、別namespaceで区別します。これによりleader-to-follower mappingやLeRobot datasetの対応が単純になります。
 
+### `simulator.yaml`
+
+`joint_command_simulator`ノード用の通常のROSパラメータYAMLです。namespaceに依存せず適用できるようルートキーを`/**`とし、このファイル自体はシミュレータNodeだけへ渡します。状態更新50 Hz、速度倍率1.0、最大時間刻み0.1秒、標準7関節の非特異な初期姿勢を定義します。`initial_positions`の順序と要素数はアームYAMLの`joints`に一致させます。速度倍率は通常launch引数が後から上書きします。
+
 ### 空の設定ディレクトリ
 
 `config/arms/`、`config/calibration/`、`config/profiles/`は、将来次を分離して置くためのディレクトリです。
@@ -297,9 +319,10 @@ controlとteleopは`glob("config/*.yaml")`をdata_filesへ加え、設定YAMLも
 | パッケージ | 実行名 → Python関数 |
 |---|---|
 | driver | `motor_io_node` → `motor_io_node:main` |
+| driver | `joint_command_simulator` → `joint_command_simulator:main` |
 | control | `mode_manager`, `command_router`, `leader_follower_mapper` |
 | teleop | `keyboard_servo`, `gamepad_servo` |
-| tools | `scan_bus`, `inspect_config` |
+| tools | `scan_bus`, `inspect_config`, `simulation_visualizer` |
 
 この定義があるため、実行ファイルへchmodしたり直接Python pathを指定せず、`ros2 run <package> <executable>`で起動できます。
 

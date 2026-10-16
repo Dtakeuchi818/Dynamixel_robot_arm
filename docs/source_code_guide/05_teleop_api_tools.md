@@ -373,6 +373,28 @@ Transportを開いた後、範囲内の各IDについて`MODEL_NUMBER`を個別r
 
 未接続IDのtimeoutを順に待つため、広い範囲を指定すると時間が掛かります。複数USB変換器を同時に同じportへ接続するツールではなく、1本のバスを調べます。
 
+## `simulation_visualizer.py`
+
+`SimulationVisualizer`は、簡易シミュレータの状態とキーボードのCartesian指令を`visualization_msgs/MarkerArray`へ変換します。
+
+### 入力と内部状態
+
+`/follower/applied_joint_command`から全関節の目標を、`/servo_node/delta_twist_cmds`から最新Twistを受信します。`tf2_ros.Buffer`と`TransformListener`を持ち、`base_link`から`tool0`への最新TFを取得します。
+
+目標値は関節名辞書へマージします。Twistは受信したPC単調時計時刻とともに保存し、`command_timeout_sec`を超えた古い矢印を消せるようにします。
+
+### Marker生成
+
+- `current_tool`: tool0位置に緑色の球
+- `tool_path`: 3 mm以上動いた点を最大500点保持する青いLINE_STRIP
+- `command_values`: 7関節のrad／degを表示する白いTEXT_VIEW_FACING
+- `linear_command`: Twist並進成分を示す赤いARROW
+- `angular_command`: Twist角速度ベクトルを示す紫のARROW
+
+Twistの`header.frame_id`とtool0の位置が異なる座標系にならないよう、矢印の始点はそのframeからtool0へのTFを別途取得します。ゼロ指令またはtimeout時は同じnamespace／IDへ`Marker.DELETE`を送り、古い矢印をRViz上に残しません。
+
+20 Hzのtimerは文字、指令矢印、手先球、軌跡を1つのMarkerArrayとして`/follower/simulator/markers`へ発行します。TFがまだ生成されていない起動直後は、数値表示だけを発行しながらTFを待ちます。
+
 ## LeRobot adapterを追加する際の境界
 
 このリポジトリ側は`ArmClient`までを安定APIとし、別ディレクトリのLeRobotプロジェクト側で次を実装する想定です。
