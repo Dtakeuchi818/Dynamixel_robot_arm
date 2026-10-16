@@ -27,6 +27,154 @@ LeRobot / VLA（別ワークスペース）
   joint_command_simulator ── 速度制限付き模擬状態 ── TF / RViz2
 ```
 
+### 1.1 ROS 2ノードグラフ（トピック通信）
+
+次の図は、各launchを組み合わせたときに使用する主要なpublish/subscribe経路をまとめたものです。矢印の向きがメッセージの流れ、ラベルが`トピック名（メッセージ型）`を表します。1回の起動ですべての入力系を同時に使用するわけではなく、`command_router`が現在の制御モードに対応する指令だけを選択します。
+
+```mermaid
+flowchart TB
+    subgraph input["指令・外部入力ノード"]
+        direction LR
+        joy(["/joy_node"])
+        gamepad(["/gamepad_servo"])
+        keyboard(["/keyboard_servo"])
+        arm_client(["/follower/external_arm_client<br/>ArmClient / LeRobot"])
+        replay(["Replay publisher"])
+        calibration(["Calibration publisher"])
+    end
+
+    subgraph leader["/leader 名前空間"]
+        direction LR
+        leader_motor(["/leader/motor_io<br/>Torque OFF"])
+        leader_rsp(["/leader/robot_state_publisher<br/>publish_tf:=true のとき"])
+    end
+
+    mapper(["/leader_follower_mapper"])
+
+    subgraph moveit["MoveIt / 手動操作"]
+        direction LR
+        servo(["/servo_node"])
+        move_group(["/move_group"])
+    end
+
+    subgraph follower["/follower 名前空間"]
+        direction TB
+        mode(["/follower/mode_manager"])
+        router(["/follower/command_router"])
+
+        subgraph ros2_control["ros2_control"]
+            direction LR
+            controller_manager(["/follower/controller_manager"])
+            jsb(["/follower/joint_state_broadcaster"])
+            arm_controller(["/follower/arm_controller"])
+            gripper_controller(["/follower/gripper_controller"])
+        end
+
+        motor(["/follower/motor_io<br/>実機またはFakeTransport"])
+        simulator(["/follower/joint_command_simulator<br/>use_simulator:=true のとき"])
+        follower_rsp(["/follower/robot_state_publisher<br/>display.launch.pyでは /robot_state_publisher"])
+    end
+
+    subgraph monitor["状態監視・可視化ノード"]
+        direction LR
+        visualizer(["/simulation_visualizer<br/>簡易シミュレータ時"])
+        rviz(["/rviz2"])
+        diagnostics(["diagnostic tools"])
+    end
+
+    joy -->|"/joy<br/>sensor_msgs/Joy"| gamepad
+    keyboard -->|"/servo_node/delta_twist_cmds<br/>geometry_msgs/TwistStamped"| servo
+    keyboard -->|"/servo_node/delta_joint_cmds<br/>control_msgs/JointJog"| servo
+    gamepad -->|"/servo_node/delta_twist_cmds<br/>geometry_msgs/TwistStamped"| servo
+    gamepad -->|"/servo_node/delta_joint_cmds<br/>control_msgs/JointJog"| servo
+    gamepad -->|"/leader/deadman<br/>std_msgs/Bool"| mapper
+
+    leader_motor -->|"/leader/joint_states<br/>sensor_msgs/JointState"| mapper
+    leader_motor -->|"/leader/joint_states<br/>sensor_msgs/JointState"| leader_rsp
+    mapper -->|"/follower/commands/leader<br/>sensor_msgs/JointState"| router
+
+    arm_client -->|"/follower/commands/lerobot<br/>sensor_msgs/JointState"| router
+    arm_client -->|"/follower/control_heartbeat<br/>std_msgs/String"| mode
+    replay -->|"/follower/commands/replay<br/>sensor_msgs/JointState"| router
+    calibration -->|"/follower/commands/calibration<br/>sensor_msgs/JointState"| router
+    mode -->|"/follower/control_mode<br/>std_msgs/String"| router
+    mode -->|"/follower/arm_status<br/>dynamixel_arm_interfaces/ArmStatus"| arm_client
+
+    servo -->|"/follower/arm_controller/joint_trajectory<br/>trajectory_msgs/JointTrajectory"| arm_controller
+    arm_controller -.->|"position command interface"| controller_manager
+    gripper_controller -.->|"position command interface"| controller_manager
+    controller_manager -.->|"state interfaces"| jsb
+    controller_manager -->|"/follower/commands/ros2_control<br/>sensor_msgs/JointState"| router
+
+    router -->|"/follower/hardware/joint_commands<br/>sensor_msgs/JointState"| motor
+    router -->|"/follower/hardware/joint_commands<br/>sensor_msgs/JointState"| simulator
+    motor -->|"/follower/hardware/joint_states<br/>sensor_msgs/JointState"| controller_manager
+    simulator -->|"/follower/hardware/joint_states<br/>sensor_msgs/JointState"| controller_manager
+    motor -->|"/follower/hardware/joint_states<br/>HOLD用の現在値"| router
+    simulator -->|"/follower/hardware/joint_states<br/>HOLD用の現在値"| router
+
+    jsb -->|"/follower/joint_states<br/>sensor_msgs/JointState"| servo
+    jsb -->|"/follower/joint_states<br/>sensor_msgs/JointState"| move_group
+    jsb -->|"/follower/joint_states<br/>sensor_msgs/JointState"| mapper
+    jsb -->|"/follower/joint_states<br/>sensor_msgs/JointState"| arm_client
+    jsb -->|"/follower/joint_states<br/>sensor_msgs/JointState"| follower_rsp
+
+    motor -->|"/follower/applied_joint_command<br/>sensor_msgs/JointState"| visualizer
+    simulator -->|"/follower/applied_joint_command<br/>sensor_msgs/JointState"| visualizer
+    keyboard -->|"/servo_node/delta_twist_cmds"| visualizer
+    gamepad -->|"/servo_node/delta_twist_cmds"| visualizer
+    follower_rsp -->|"/tf, /tf_static"| visualizer
+    follower_rsp -->|"/tf, /tf_static"| servo
+    follower_rsp -->|"/tf, /tf_static"| move_group
+    follower_rsp -->|"/tf, /tf_static"| rviz
+    leader_rsp -->|"/tf, /tf_static<br/>leader_接頭辞付きフレーム"| rviz
+    visualizer -->|"/follower/simulator/markers<br/>visualization_msgs/MarkerArray"| rviz
+    motor -->|"/follower/diagnostics<br/>diagnostic_msgs/DiagnosticArray"| diagnostics
+
+    classDef driver fill:#fff3cd,stroke:#9a6700,color:#24292f;
+    classDef optional fill:#f6f8fa,stroke:#6e7781,stroke-dasharray:5 5,color:#24292f;
+    classDef safety fill:#ffebe9,stroke:#cf222e,color:#24292f;
+    class motor,leader_motor driver;
+    class simulator,visualizer,rviz,leader_rsp,replay,calibration optional;
+    class mode,router safety;
+```
+
+`/follower/motor_io`と`/follower/joint_command_simulator`は同時には起動しません。前者の`use_fake_transport:=true`はROS上の通信経路を変えず、Dynamixel通信部分だけをメモリ上のFakeTransportへ置き換えます。後者は`use_simulator:=true`で実機ノードそのものを置き換え、速度制限付きの模擬状態を生成します。また、`leader_follower.launch.py`はデッドマンのpublisherを起動しないため、既定の`require_deadman:=true`で使用するときは`gamepad_servo`などから`/leader/deadman`を配信してください。
+
+### 1.2 サービス・アクション通信
+
+トピック以外の主要な要求／応答経路は次のとおりです。破線はservice（spawnerの経路は起動時のみ）、太線はactionを表します。
+
+```mermaid
+flowchart LR
+    arm_client(["/follower/external_arm_client<br/>ArmClient / LeRobot"])
+    operator(["ROS CLI / 任意の外部クライアント"])
+    mode(["/follower/mode_manager"])
+    servo_cli(["ROS CLI<br/>auto_start_servo"])
+    servo(["/servo_node"])
+    motion_client(["RViz2 / MoveItクライアント"])
+    move_group(["/move_group"])
+    arm_controller(["/follower/arm_controller"])
+    gripper_controller(["/follower/gripper_controller"])
+    spawners(["spawner × 3<br/>起動完了後に終了"])
+    controller_manager(["/follower/controller_manager"])
+
+    arm_client -.->|"/follower/acquire_control<br/>/follower/release_control<br/>/follower/stop<br/>/follower/recover"| mode
+    operator -.->|"左記4 service<br/>＋ /follower/set_control_mode"| mode
+    servo_cli -.->|"/servo_node/start_servo<br/>std_srvs/srv/Trigger"| servo
+    motion_client ==>|"/move_action など<br/>MoveIt標準action/service"| move_group
+    move_group ==>|"/follower/arm_controller/<br/>follow_joint_trajectory"| arm_controller
+    move_group ==>|"/follower/gripper_controller/<br/>gripper_cmd"| gripper_controller
+    spawners -.->|"load / configure / switch controller service群"| controller_manager
+
+    classDef service fill:#ddf4ff,stroke:#0969da,color:#24292f;
+    classDef action fill:#dafbe1,stroke:#1a7f37,color:#24292f;
+    class mode,servo,controller_manager service;
+    class move_group,arm_controller,gripper_controller action;
+```
+
+図はこのリポジトリが明示的に定義・設定している制御経路を対象としています。各ノードにROS 2が自動生成するparameter service、`/rosout`、DDS discovery、およびMoveIt／ros2_control内部の補助トピックは省略しています。トピック、型、制御モードの一覧は「[23. 主なROSインターフェース](#23-主なrosインターフェース)」も参照してください。
+
 ## 2. ディレクトリ構成
 
 ```text
