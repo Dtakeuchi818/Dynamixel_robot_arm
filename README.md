@@ -200,6 +200,236 @@ LeRobotなど、別プロジェクトへ公開するMoveIt非依存のPython API
 - `interfaces.md`: ROSトピック、サービス、モード対応
 - `safety.md`: 初回接続順序、安全機能、別途必要な設備
 
+## Launchファイル詳細
+
+利用可能なlaunchと用途は以下のとおりです。
+
+| パッケージ／launch | 主な用途 | 公開引数 |
+|---|---|---|
+| `dynamixel_arm_bringup/follower.launch.py` | フォロワー実機とros2_controlを起動 | あり |
+| `dynamixel_arm_bringup/leader.launch.py` | Torque OFFリーダーを起動 | あり |
+| `dynamixel_arm_bringup/leader_follower.launch.py` | リーダーからフォロワーへの直接教示 | あり |
+| `dynamixel_arm_bringup/keyboard_servo.launch.py` | MoveIt Servoとキーボードを一括起動 | なし |
+| `dynamixel_arm_bringup/gamepad_servo.launch.py` | MoveIt ServoとDualShock 4を一括起動 | なし |
+| `dynamixel_arm_bringup/lerobot_ready.launch.py` | LeRobot収録用に2台のアームを起動 | なし |
+| `dynamixel_arm_description/display.launch.py` | MoveItなしのRViz2表示 | あり |
+| `dynamixel_arm_moveit_config/move_group.launch.py` | MoveIt経路計画サーバーだけを起動 | なし |
+| `dynamixel_arm_moveit_config/servo.launch.py` | MoveIt Servoノードだけを起動 | なし |
+
+公開されている引数は、ビルド後に次のコマンドでも確認できます。
+
+```bash
+ros2 launch <パッケージ名> <launchファイル名> --show-args
+```
+
+ファイルパスを指定する引数には、原則として絶対パスを渡してください。真偽値は`true`または`false`で指定します。
+
+### `follower.launch.py`
+
+フォロワー用Dynamixelドライバ、制御モード管理、指令ルーター、ros2_control、TF配信、各コントローラをまとめて起動します。
+
+```bash
+ros2 launch dynamixel_arm_bringup follower.launch.py \
+  config_file:=$HOME/dynamixel_arm_ws/runtime_config/follower.yaml \
+  use_fake_transport:=false \
+  initial_mode:=HOLD
+```
+
+#### 起動する主要ノード
+
+- `/follower/motor_io`: Dynamixel実機入出力
+- `/follower/mode_manager`: 制御モードと制御権管理
+- `/follower/command_router`: 指令元選択
+- `/follower/controller_manager`: ros2_control
+- `/follower/robot_state_publisher`: URDFからTFを配信
+- `joint_state_broadcaster`、`arm_controller`、`gripper_controller`のspawner
+
+#### 引数
+
+| 引数 | 型 | 既定値 | 説明 |
+|---|---|---|---|
+| `config_file` | path | パッケージ内の`follower.example.yaml` | フォロワー通信・関節設定。実機では校正済みファイルを必ず指定する |
+| `use_fake_transport` | bool | `false` | `true`ならシリアルポートを開かずFakeTransportを使う |
+| `initial_mode` | string | `HOLD` | 起動時制御モード。`HOLD`、`MOVEIT_SERVO`、`MOVEIT_PLAN`など |
+
+#### 主な接続
+
+- 実機状態入力: `/follower/hardware/joint_states`
+- ros2_control標準状態: `/follower/joint_states`
+- ルーター出力: `/follower/hardware/joint_commands`
+- ros2_control指令: `/follower/commands/ros2_control`
+- controller manager: `/follower/controller_manager`
+
+### `leader.launch.py`
+
+手で直接動かすリーダーアームを、読取専用・Torque OFFで起動します。`read_only: true`の設定ファイルを使用してください。
+
+```bash
+ros2 launch dynamixel_arm_bringup leader.launch.py \
+  config_file:=$HOME/dynamixel_arm_ws/runtime_config/leader.yaml \
+  use_fake_transport:=false \
+  publish_tf:=true
+```
+
+#### 引数
+
+| 引数 | 型 | 既定値 | 説明 |
+|---|---|---|---|
+| `config_file` | path | パッケージ内の`leader.example.yaml` | リーダー通信・関節設定 |
+| `use_fake_transport` | bool | `false` | `true`ならFakeTransportを使用 |
+| `publish_tf` | bool | `false` | `true`なら`leader_`接頭辞付きリンクのTFも配信 |
+
+#### 主な接続
+
+- 関節状態: `/leader/joint_states`
+- TF配信時のリンク名: `leader_base_link`、`leader_link_1`など
+- 位置指令購読は作成しない
+
+### `leader_follower.launch.py`
+
+フォロワーを`LEADER_FOLLOWER`モードで、リーダーをTorque OFFで起動し、`leader_follower_mapper`で両者を接続します。
+
+```bash
+ros2 launch dynamixel_arm_bringup leader_follower.launch.py \
+  follower_config:=$HOME/dynamixel_arm_ws/runtime_config/follower.yaml \
+  leader_config:=$HOME/dynamixel_arm_ws/runtime_config/leader.yaml \
+  mapping_file:=$HOME/dynamixel_arm_ws/runtime_config/leader_to_follower.yaml \
+  require_deadman:=true
+```
+
+#### 引数
+
+| 引数 | 型 | 既定値 | 説明 |
+|---|---|---|---|
+| `follower_config` | path | `follower.example.yaml` | フォロワー設定 |
+| `leader_config` | path | `leader.example.yaml` | リーダー設定 |
+| `mapping_file` | path | `leader_to_follower.example.yaml` | 関節対応、方向、倍率、固定オフセット |
+| `require_deadman` | bool | `true` | `true`ならデッドマン有効時だけ追従指令を発行 |
+
+#### 主な接続
+
+- リーダー入力: `/leader/joint_states`
+- フォロワー状態: `/follower/joint_states`
+- 追従指令: `/follower/commands/leader`
+- デッドマン: `/leader/deadman`
+
+`require_deadman:=false`は、アームを支持した低速の机上確認に限って使用してください。このlaunchはFakeTransport引数を公開していません。Fakeで組合せ確認する場合は、各ノードを個別起動するかlaunchを拡張してください。
+
+### `keyboard_servo.launch.py`
+
+以下を一括起動します。
+
+- `follower.launch.py`（`initial_mode=MOVEIT_SERVO`）
+- `move_group.launch.py`
+- `servo.launch.py`
+- `keyboard_servo`
+
+```bash
+ros2 launch dynamixel_arm_bringup keyboard_servo.launch.py
+```
+
+公開引数はありません。フォロワーは既定の`follower.example.yaml`を使用するため、校正済み設定を使う実機では「MoveIt Servo＋キーボード」節の分割起動を推奨します。
+
+また、このlaunchはServoの計算ノードを起動しますが、Servo動作開始サービスは呼びません。起動後に別ターミナルで実行します。
+
+```bash
+ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+```
+
+キーボード入力先は`/servo_node/delta_twist_cmds`および`/servo_node/delta_joint_cmds`です。
+
+### `gamepad_servo.launch.py`
+
+以下を一括起動します。
+
+- `follower.launch.py`（`initial_mode=MOVEIT_SERVO`）
+- `move_group.launch.py`
+- `servo.launch.py`
+- `joy/joy_node`
+- `gamepad_servo`
+
+```bash
+ros2 launch dynamixel_arm_bringup gamepad_servo.launch.py
+```
+
+公開引数はありません。ゲームパッド設定は`dynamixel_arm_teleop/config/dualshock4.yaml`から読み込みます。フォロワーは既定の`follower.example.yaml`を使用するため、実機では校正済みフォロワーを個別起動する方法を推奨します。
+
+このlaunchでも、起動後にServo開始サービスを呼ぶ必要があります。
+
+```bash
+ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+```
+
+### `lerobot_ready.launch.py`
+
+フォロワーを`HOLD`モードで起動し、Torque OFFのリーダーも同時に起動します。リーダー・フォロワー変換ノードは起動せず、LeRobot側がリーダー観測、フォロワー観測、フォロワーactionを収録する構成です。
+
+```bash
+ros2 launch dynamixel_arm_bringup lerobot_ready.launch.py
+```
+
+公開引数はありません。リーダーとフォロワーは既定のexample設定を使用します。実機では、校正済み設定を指定して`follower.launch.py`と`leader.launch.py`を別々に起動してください。
+
+LeRobot側は`ArmClient.acquire_control()`を呼ぶと、フォロワーを`LEROBOT`モードへ切り替えて制御権を取得します。
+
+### `display.launch.py`
+
+MoveItを使わず、URDF、関節状態、robot_state_publisher、RViz2だけでアーム姿勢を表示します。モータドライバは起動しません。
+
+```bash
+ros2 launch dynamixel_arm_description display.launch.py \
+  use_rviz:=true \
+  joint_states_topic:=/follower/joint_states
+```
+
+#### 引数
+
+| 引数 | 型 | 既定値 | 説明 |
+|---|---|---|---|
+| `use_rviz` | bool | `true` | `false`ならRViz2を起動せずTF配信だけ行う |
+| `joint_states_topic` | topic | `/follower/joint_states` | robot_state_publisherへ渡す関節状態トピック |
+
+状態の送信元として、`follower.launch.py`または同じ形式の`JointState`配信ノードが別途必要です。
+
+### `move_group.launch.py`
+
+MoveItの経路計画・実行サーバー`move_group`だけを起動します。
+
+```bash
+ros2 launch dynamixel_arm_moveit_config move_group.launch.py
+```
+
+公開引数はありません。以下を読み込みます。
+
+- `arm.urdf.xacro`
+- `arm.srdf`
+- `kinematics.yaml`
+- `moveit_controllers.yaml`
+- `ompl_planning.yaml`
+
+関節状態は`/follower/joint_states`から取得します。Dynamixelドライバ、ros2_control、RViz2は起動しないため、用途に応じて別途起動してください。
+
+### `servo.launch.py`
+
+MoveIt Servoの`servo_node`だけを起動します。
+
+```bash
+ros2 launch dynamixel_arm_moveit_config servo.launch.py
+```
+
+公開引数はありません。`config/servo.yaml`を読み込み、関節状態を`/follower/joint_states`から取得します。主な入出力は以下です。
+
+- Cartesian入力: `/servo_node/delta_twist_cmds`
+- 関節入力: `/servo_node/delta_joint_cmds`
+- 軌道出力: `/follower/arm_controller/joint_trajectory`
+- 状態出力: `/servo_node/status`
+
+このlaunchだけでは実機は動きません。フォロワー、ros2_control、通常は`move_group`、入力ノードを別途起動し、最後にServoを開始します。
+
+```bash
+ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+```
+
 ## 3. ソースコードを読む順番
 
 低レイヤから読む場合は、次の順番がおすすめです。
