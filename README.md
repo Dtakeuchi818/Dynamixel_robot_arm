@@ -111,7 +111,7 @@ ROSに依存しない最下層のPythonライブラリです。別のミドル�
 | `command_router.py` | 現在モードで許可された指令だけを実機へ転送 |
 | `leader_follower_mapper.py` | Torque OFFリーダーの角度をフォロワー指令へ変換 |
 | `config/leader_to_follower.example.yaml` | 関節対応、方向、倍率、オフセットの例 |
-| `config/control_modes.yaml` | 制御モード設定 |
+| `config/control_modes.yaml` | 制御モード対応表。現在は説明用で、実行時には自動読込みされない |
 
 利用可能なモードは`HOLD`、`LEADER_FOLLOWER`、`MOVEIT_SERVO`、`MOVEIT_PLAN`、`LEROBOT`、`REPLAY`、`CALIBRATION`、`FAULT`です。
 
@@ -124,7 +124,7 @@ ROSに依存しない最下層のPythonライブラリです。別のミドル�
 | `urdf/arm.urdf.xacro` | 6軸＋グリッパのリンク、関節、衝突形状、慣性 |
 | `urdf/arm_ros2_control.xacro` | topic-based ros2_control hardware定義 |
 | `config/controllers.yaml` | JointState、軌道、グリッパコントローラ |
-| `config/joint_limits.yaml` | ros2_control側の関節制限 |
+| `config/joint_limits.yaml` | 関節制限の参照値。現在のlaunchからは自動読込みされない |
 | `launch/display.launch.py` | MoveItなしでrobot_state_publisherとRViz2を起動 |
 | `rviz/follower.rviz` | RViz2表示設定 |
 | `meshes/` | 将来CADから出力する表示・衝突メッシュの配置先 |
@@ -429,6 +429,674 @@ ros2 launch dynamixel_arm_moveit_config servo.launch.py
 ```bash
 ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
 ```
+
+## 設定ファイル・パラメータ完全ガイド
+
+この節では、人が実機ごと・運用ごとに決める必要がある設定をまとめます。最初に調整する順番は次のとおりです。
+
+1. Dynamixel本体のID、baudrate、Operating Mode
+2. `follower.yaml`と`leader.yaml`
+3. `leader_to_follower.yaml`
+4. `arm.urdf.xacro`
+5. ros2_controlとMoveItの関節制限
+6. MoveItのSRDF、運動学、衝突設定
+7. キーボード／ゲームパッド設定
+8. 必要に応じてROSノードパラメータ、名前空間、DDS設定
+
+### 設定ファイルを置く場所
+
+パッケージ内の`*.example.yaml`は構造例です。実機値はワークスペース直下の`runtime_config`などへコピーし、launch引数で明示します。
+
+```bash
+mkdir -p ~/dynamixel_arm_ws/runtime_config
+
+cp src/dynamixel_arm_bringup/config/follower.example.yaml \
+  runtime_config/follower.yaml
+cp src/dynamixel_arm_bringup/config/leader.example.yaml \
+  runtime_config/leader.yaml
+cp src/dynamixel_arm_control/config/leader_to_follower.example.yaml \
+  runtime_config/leader_to_follower.yaml
+```
+
+`runtime_config`内のファイルは、絶対パスで指定するため再ビルド不要です。変更後は対象ノードを再起動してください。
+
+### フォロワー／リーダー設定YAMLの全体形式
+
+`follower.yaml`と`leader.yaml`は同じスキーマです。
+
+```yaml
+arm:
+  name: follower
+  role: follower
+  read_only: false
+  torque_on_activate: false
+  bus_watchdog_ms: 200
+
+bus:
+  port: /dev/ttyUSB0
+  baudrate: 3000000
+  protocol_version: 2.0
+  read_timeout_ms: 20
+
+joints:
+  - name: joint_1
+    id: 1
+    model: XM540
+    expected_model_number: null
+    direction: 1
+    zero_position_raw: 2048
+    gear_ratio: 1.0
+    lower_limit: -3.14
+    upper_limit: 3.14
+    velocity_limit: 0.7
+    max_command_step: 0.04
+    effort_per_ampere: 1.0
+```
+
+`joints`には次の7関節を記載します。関節名はROS、URDF、MoveIt、LeRobot間の契約なので、原則変更しません。
+
+```text
+joint_1
+joint_2
+joint_3
+joint_4
+joint_5
+joint_6
+gripper_joint
+```
+
+#### `arm`セクション
+
+| キー | 必須 | 型・単位 | 既定値 | 説明 |
+|---|---:|---|---|---|
+| `name` | 必須 | string | なし | diagnosticsなどで使用するアーム識別名 |
+| `role` | 任意 | `leader` / `follower` / `mock` | `follower` | アームの役割 |
+| `read_only` | 任意 | bool | `role == leader`なら`true` | `true`ではTorque ONと位置書込みを拒否 |
+| `torque_on_activate` | 任意 | bool | `false` | 接続後、現在角を目標へコピーしてからTorque ONするか |
+| `bus_watchdog_ms` | 任意 | ms | `200` | Dynamixel Bus Watchdog。`0`以下で設定しない |
+
+リーダーは必ず次の組合せにします。
+
+```yaml
+role: leader
+read_only: true
+torque_on_activate: false
+bus_watchdog_ms: 0
+```
+
+`read_only: true`と`torque_on_activate: true`を同時に指定すると、設定エラーになります。
+
+Bus WatchdogはXシリーズの20 ms単位へ切り上げて設定され、実装上1～127の範囲へ制限されます。したがって、有効時の実際の範囲は20～2540 msです。これは物理非常停止ではありません。
+
+#### `bus`セクション
+
+| キー | 必須 | 型・単位 | 既定値 | 説明・決め方 |
+|---|---:|---|---|---|
+| `port` | 必須 | string | なし | Linuxなら`/dev/ttyUSB0`、Windowsなら`COM3`など |
+| `baudrate` | 必須 | bit/s | なし | 全モータと同じ値。例は`3000000` |
+| `protocol_version` | 任意 | number | `2.0` | XM430/XM540では通常`2.0` |
+| `read_timeout_ms` | 任意 | ms | `20` | 将来の通信タイムアウト用。現実装では読込みのみでTransportへ未適用 |
+
+ポートは接続順で変わることがあります。確認コマンドは以下です。
+
+```bash
+ls -l /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
+udevadm info --query=property --name=/dev/ttyUSB0
+```
+
+安定した運用では、USB変換器のvendor/product/serialに基づくudevルールを作り、`/dev/dynamixel_follower`などの固定シンボリックリンクを`port`へ指定します。
+
+#### `joints`セクション
+
+| キー | 必須 | 型・単位 | 既定値 | 説明・制約 |
+|---|---:|---|---|---|
+| `name` | 必須 | string | なし | 重複不可。標準の7関節名を使用 |
+| `id` | 必須 | integer | なし | 同一バス内で重複不可。0～252の実機ID |
+| `model` | 必須 | string | なし | 人が読むための型式名。例:`XM430`、`XM540` |
+| `expected_model_number` | 任意 | integer / `null` | `null` | 接続時にControl Tableのモデル番号と照合 |
+| `direction` | 必須 | `1` / `-1` | なし | 実機正方向とロボット関節正方向の対応 |
+| `zero_position_raw` | 任意 | encoder count | `2048` | 関節角度0 radに対応するPresent Position生値 |
+| `gear_ratio` | 任意 | 正のnumber | `1.0` | モータ角／出力関節角。外部減速なしなら1.0 |
+| `lower_limit` | 必須 | rad | なし | ソフトウェア下限。`upper_limit`未満 |
+| `upper_limit` | 必須 | rad | なし | ソフトウェア上限 |
+| `velocity_limit` | 必須 | rad/s | なし | 指令変化量制限に使用する最大速度 |
+| `max_command_step` | 任意 | rad/callback | `0.05` | 1指令で許容する最大角度変化 |
+| `effort_per_ampere` | 任意 | N·m/A相当 | `1.0` | 電流から`JointState.effort`への換算係数 |
+
+関節角度変換は次の考え方です。
+
+```text
+motor_rad = (raw - zero_position_raw) × 2π / 4096
+joint_rad = direction × motor_rad / gear_ratio
+```
+
+位置指令に適用される1周期の最大変化は、おおむね次の小さい方です。
+
+```text
+min(max_command_step, velocity_limit / update_rate_hz)
+```
+
+`effort_per_ampere`は正確な型式、電源電圧、外部減速比、伝達効率に依存します。初期値の`1.0`をトルク計測値として信用しないでください。
+
+#### IDとモデル番号の確認
+
+```bash
+ros2 run dynamixel_arm_tools scan_bus \
+  --port /dev/ttyUSB0 \
+  --baudrate 3000000 \
+  --min-id 1 \
+  --max-id 7
+```
+
+最初は`expected_model_number: null`で通信を確認し、型式確定後に走査結果の番号を設定します。FakeTransport使用時は`null`のままにします。
+
+#### ゼロ点と方向の決め方
+
+1. モータTorqueをOFFにする。
+2. アームを設計上の0 rad姿勢へ手で合わせる。
+3. Dynamixel Wizard 2.0などでPresent Position生値を読む。
+4. その値を`zero_position_raw`へ設定する。
+5. 関節を設計上の正方向へ少し動かし、ROS角度が増えるか確認する。
+6. 減る場合は`direction`を`1`から`-1`、またはその逆へ変更する。
+7. 外部減速がある場合、モータ回転角／出力関節角を`gear_ratio`へ設定する。
+8. 機械的ストッパより余裕を持たせて`lower_limit`と`upper_limit`を決める。
+
+設定を表示して構造を確認します。
+
+```bash
+ros2 run dynamixel_arm_tools inspect_config \
+  ~/dynamixel_arm_ws/runtime_config/follower.yaml
+```
+
+### リーダー・フォロワー対応設定
+
+`leader_to_follower.yaml`はフォロワー関節名をキーにします。
+
+```yaml
+joints:
+  joint_1:
+    leader: joint_1
+    direction: 1
+    scale: 1.0
+    offset: 0.0
+  joint_2:
+    leader: joint_2
+    direction: -1
+    scale: 1.0
+    offset: 0.0
+  gripper_joint:
+    leader: gripper_joint
+    direction: 1
+    scale: 0.8
+    offset: 0.0
+```
+
+| キー | 既定値 | 単位 | 説明 |
+|---|---|---|---|
+| `leader` | フォロワーと同名 | string | 対応するリーダー関節名 |
+| `direction` | `1.0` | 無次元 | リーダーとフォロワーの回転方向。通常`1`または`-1` |
+| `scale` | `1.0` | 無次元 | リーダー角度に掛ける倍率 |
+| `offset` | `0.0` | rad | 固定角度オフセット |
+
+デッドマンを押した瞬間には、現在のリーダー・フォロワー姿勢差がクラッチオフセットとして追加されます。最終目標は次の形です。
+
+```text
+follower_target
+  = direction × scale × leader_position
+  + offset
+  + clutch_offset
+```
+
+追従方向は、`require_deadman:=true`かつ低速設定で1軸ずつ確認します。
+
+### `control_modes.yaml`
+
+`dynamixel_arm_control/config/control_modes.yaml`は、人がモードと指令トピックの対応を確認するための文書です。**現在のプログラムはこのファイルを実行時に読み込みません。**
+
+実際のモード追加・変更には、以下のコードも変更する必要があります。
+
+- `mode_manager.py`の`MODES`
+- `command_router.py`の`SOURCE_MODES`
+- 必要な入力トピック、サービス、launch
+
+### ROSノードパラメータの設定方法
+
+現在のlaunchが公開していないノードパラメータを変更する場合は、次のいずれかを使います。
+
+1. 対応するlaunchファイルの`parameters`へ追加する。
+2. ノードを`ros2 run`で個別起動し、`-p`または`--params-file`を渡す。
+3. 専用の運用launchを作成する。
+
+ノード生成時にしか参照しないパラメータもあるため、原則として実行中の`ros2 param set`ではなく、起動時に指定して再起動します。
+
+パラメータ確認コマンド:
+
+```bash
+ros2 param list /follower/motor_io
+ros2 param get /follower/motor_io update_rate_hz
+ros2 param describe /follower/motor_io command_timeout_sec
+```
+
+#### `motor_io_node`パラメータ
+
+| パラメータ | 既定値 | 単位 | 説明 |
+|---|---|---|---|
+| `config_file` | 空 | path | 必須のアーム設定YAML |
+| `update_rate_hz` | `50.0` | Hz | 状態読出しタイマー周期 |
+| `command_topic` | `hardware/joint_commands` | topic | 位置指令入力 |
+| `state_topic` | `hardware/joint_states` | topic | 実関節状態出力 |
+| `applied_command_topic` | `applied_joint_command` | topic | 制限適用後の指令出力 |
+| `command_timeout_sec` | `0.25` | s | 指令途絶と判定する時間 |
+| `use_fake_transport` | `false` | bool | FakeTransportへ切替 |
+| `torque_off_on_shutdown` | `true` | bool | 正常終了時にTorque OFFするか |
+
+単独起動例:
+
+```bash
+ros2 run dynamixel_arm_driver motor_io_node --ros-args \
+  -r __ns:=/follower \
+  -p config_file:=$HOME/dynamixel_arm_ws/runtime_config/follower.yaml \
+  -p update_rate_hz:=50.0 \
+  -p command_timeout_sec:=0.25
+```
+
+単独起動ではmode managerやcommand routerを経由しないため、通常運転では`follower.launch.py`を使用してください。
+
+#### `mode_manager`パラメータ
+
+| パラメータ | 既定値 | 説明 |
+|---|---|---|
+| `initial_mode` | `HOLD` | 起動時モード |
+| `default_lease_timeout_sec` | `1.0` | 外部制御権の標準有効時間 |
+
+`initial_mode`には`DISABLED`、`HOLD`、`LEADER_FOLLOWER`、`MOVEIT_SERVO`、`MOVEIT_PLAN`、`LEROBOT`、`REPLAY`、`CALIBRATION`、`FAULT`のいずれかを指定します。通常は`HOLD`から開始します。
+
+#### `command_router`パラメータ
+
+| パラメータ | 既定値 | 説明 |
+|---|---|---|
+| `output_topic` | `hardware/joint_commands` | 実機ドライバへ送る出力 |
+| `state_topic` | `joint_states` | HOLD生成に使用する現在状態 |
+
+`follower.launch.py`では`state_topic=hardware/joint_states`へ上書きしています。
+
+#### `leader_follower_mapper`パラメータ
+
+| パラメータ | 既定値 | 単位 | 説明 |
+|---|---|---|---|
+| `mapping_file` | 空 | path | 必須の対応設定YAML |
+| `leader_state_topic` | `/leader/joint_states` | topic | リーダー状態 |
+| `follower_state_topic` | `/follower/joint_states` | topic | フォロワー状態 |
+| `output_topic` | `/follower/commands/leader` | topic | 追従指令出力 |
+| `deadman_topic` | `/leader/deadman` | topic | デッドマン入力 |
+| `require_deadman` | `true` | bool | デッドマンを必須にするか |
+| `smoothing_alpha` | `0.35` | 0～1 | 1に近いほど応答が速く、0に近いほど平滑 |
+
+#### `keyboard_servo`パラメータ
+
+`dynamixel_arm_teleop/config/keyboard.yaml`を編集します。
+
+| パラメータ | 既定値 | 単位 | 説明 |
+|---|---|---|---|
+| `planning_frame` | `base_link` | frame | Cartesian指令の基準フレーム |
+| `linear_speed` | `0.04` | m/s | 並進速度 |
+| `angular_speed` | `0.25` | rad/s | 回転速度 |
+| `joint_speed` | `0.25` | rad/s | JointJog速度 |
+| `command_timeout_sec` | `0.15` | s | キー入力停止後にゼロ指令を出すまでの時間 |
+| `twist_topic` | `/servo_node/delta_twist_cmds` | topic | Cartesian指令先 |
+| `joint_topic` | `/servo_node/delta_joint_cmds` | topic | JointJog指令先 |
+
+最初は速度を小さくします。
+
+```yaml
+linear_speed: 0.01
+angular_speed: 0.10
+joint_speed: 0.10
+```
+
+独自ファイルで起動する例:
+
+```bash
+ros2 run dynamixel_arm_teleop keyboard_servo --ros-args \
+  --params-file $HOME/dynamixel_arm_ws/runtime_config/keyboard.yaml
+```
+
+#### `gamepad_servo`パラメータ
+
+`dynamixel_arm_teleop/config/dualshock4.yaml`を編集します。
+
+| パラメータ | 既定値 | 説明 |
+|---|---|---|
+| `joy_topic` | `/joy` | `joy_node`の入力 |
+| `twist_topic` | `/servo_node/delta_twist_cmds` | Cartesian指令先 |
+| `joint_topic` | `/servo_node/delta_joint_cmds` | JointJog指令先 |
+| `deadman_topic` | `/leader/deadman` | リーダー追従用デッドマン出力 |
+| `planning_frame` | `base_link` | Cartesian指令基準フレーム |
+| `deadman_button` | `4` | 押している間だけ指令を許可 |
+| `mode_button` | `3` | Cartesian／Joint切替 |
+| `next_joint_button` | `5` | 次の関節を選択 |
+| `previous_joint_button` | `0` | 前の関節を選択 |
+| `axis_x` | `1` | X移動／Jointモードの速度軸 |
+| `axis_y` | `0` | Y移動軸 |
+| `axis_z` | `4` | Z移動軸 |
+| `axis_roll` | `3` | Roll軸 |
+| `axis_pitch` | `2` | Pitch軸 |
+| `axis_yaw` | `5` | Yaw軸 |
+| `deadzone` | `0.12` | この絶対値未満の入力を0とする |
+| `linear_speed` | `0.08` | 最大並進速度[m/s] |
+| `angular_speed` | `0.35` | 最大回転速度[rad/s] |
+| `joint_speed` | `0.40` | 最大関節速度[rad/s] |
+
+OSや接続方式によってJoy番号は変わります。次を実行し、ボタンとスティックを1つずつ操作して`buttons`と`axes`の添字を確認します。
+
+```bash
+ros2 run joy joy_node
+ros2 topic echo /joy
+```
+
+確認した添字を`dualshock4.yaml`へ設定します。軸方向が逆の場合は、現実装では軸ごとの符号パラメータがないため、コードへ符号設定を追加するか入力デバイス側で反転します。
+
+### URDF／xacroで人が設定する項目
+
+`dynamixel_arm_description/urdf/arm.urdf.xacro`の以下はすべて仮値です。
+
+- `base_height`
+- `link_1_length`～`link_6_length`
+- 各リンクの表示形状と衝突形状
+- 各リンクの質量、重心、慣性テンソル
+- 各関節の`origin xyz/rpy`
+- 各関節の`axis`
+- 各関節の`limit lower/upper/velocity/effort`
+- `tool0`位置
+- グリッパ形状と可動域
+
+CADから得る値の単位は、長さm、角度rad、質量kg、慣性kg·m²です。表示用メッシュは軽量化し、衝突形状は単純形状または低ポリゴンメッシュにします。
+
+xacro引数:
+
+| 引数 | 既定値 | 説明 |
+|---|---|---|
+| `prefix` | 空 | リンク名へ付ける接頭辞。リーダーTFでは`leader_`を使用 |
+| `use_ros2_control` | `true` | ros2_control要素を含めるか |
+| `command_topic` | `/follower/commands/ros2_control` | TopicBasedSystemの指令出力 |
+| `state_topic` | `/follower/hardware/joint_states` | TopicBasedSystemの状態入力 |
+
+xacro展開確認:
+
+```bash
+xacro \
+  $(ros2 pkg prefix --share dynamixel_arm_description)/urdf/arm.urdf.xacro \
+  use_ros2_control:=false \
+  > /tmp/dynamixel_arm.urdf
+
+check_urdf /tmp/dynamixel_arm.urdf
+```
+
+表示確認:
+
+```bash
+ros2 launch dynamixel_arm_description display.launch.py
+```
+
+### 関節制限を同期する場所
+
+関節制限は目的別に複数箇所へ存在します。値が食い違うと、表示、計画、実機制限が一致しません。
+
+| 場所 | 用途 | 現在の読込み状況 |
+|---|---|---|
+| `runtime_config/follower.yaml` | 実機ドライバの最終位置・速度・step制限 | 読込みあり。実機保護上の基準 |
+| `arm.urdf.xacro`の`<limit>` | ロボットモデル、MoveItの基本制限 | 読込みあり |
+| `dynamixel_arm_moveit_config/config/joint_limits.yaml` | MoveItの速度・加速度制限 | MoveItConfigsBuilderから読込み |
+| `dynamixel_arm_description/config/joint_limits.yaml` | 参照用の制限一覧 | 現在のlaunchからは未読込み |
+
+実機値を確定したら、少なくとも最初の3箇所を同じ安全側の値へ更新します。グリッパも忘れず同期してください。
+
+### ros2_controlコントローラ設定
+
+`dynamixel_arm_description/config/controllers.yaml`を設定します。
+
+| 項目 | 既定値 | 説明 |
+|---|---|---|
+| `controller_manager.update_rate` | `50` Hz | ros2_control更新周期。通常はドライバの`update_rate_hz`と合わせる |
+| `arm_controller.joints` | `joint_1`～`joint_6` | FollowJointTrajectory対象 |
+| `command_interfaces` | `[position]` | 本構成は位置指令 |
+| `state_interfaces` | `[position, velocity]` | 軌道制御で使用する状態 |
+| `allow_partial_joints_goal` | `false` | 軌道目標で6軸すべてを要求 |
+| `gripper_controller.joint` | `gripper_joint` | グリッパ関節名 |
+| `action_monitor_rate` | `20.0` Hz | グリッパaction監視周期 |
+| `goal_tolerance` | `0.02` rad | グリッパ到達許容差 |
+| `max_effort` | `3.0` | グリッパactionの最大努力値 |
+
+`arm_forward_position_controller`も定義されていますが、標準launchではspawnしません。同じposition command interfaceを使用する`arm_controller`と同時にactiveにはできません。
+
+設定確認:
+
+```bash
+ros2 control list_controllers \
+  --controller-manager /follower/controller_manager
+
+ros2 control list_hardware_interfaces \
+  --controller-manager /follower/controller_manager
+```
+
+### SRDF設定
+
+`dynamixel_arm_moveit_config/config/arm.srdf`で以下を設定します。
+
+- `arm`グループのbase=`base_link`、tip=`tool0`
+- `gripper`グループ
+- `home`姿勢
+- end effector定義
+- 自己衝突を除外する`disable_collisions`
+
+URDFの形状を確定した後、MoveIt Setup Assistantで自己衝突行列を再生成します。
+
+```bash
+ros2 launch moveit_setup_assistant setup_assistant.launch.py
+```
+
+関節名、リンク名、group名`arm`を変更した場合は、kinematics、Servo、controller設定、テレオペ、LeRobot側も同時に変更する必要があります。
+
+### MoveIt逆運動学設定
+
+`dynamixel_arm_moveit_config/config/kinematics.yaml`:
+
+| 項目 | 既定値 | 説明 |
+|---|---|---|
+| `kinematics_solver` | `kdl_kinematics_plugin/KDLKinematicsPlugin` | 逆運動学プラグイン |
+| `kinematics_solver_search_resolution` | `0.005` | 探索分解能 |
+| `kinematics_solver_timeout` | `0.05` s | 1回のIK上限時間 |
+| `kinematics_solver_attempts` | `3` | 試行回数 |
+
+IKが不安定な場合でも、先にURDFの軸、寸法、可動域を確認してからtimeoutやsolverを変更します。
+
+### MoveIt関節制限
+
+`dynamixel_arm_moveit_config/config/joint_limits.yaml`で各関節の以下を設定します。
+
+```yaml
+joint_limits:
+  joint_1:
+    has_velocity_limits: true
+    max_velocity: 0.7
+    has_acceleration_limits: true
+    max_acceleration: 1.0
+```
+
+単位は速度rad/s、加速度rad/s²です。実機限界値そのものではなく、余裕を持たせた運用値にします。
+
+### OMPL経路計画設定
+
+`dynamixel_arm_moveit_config/config/ompl_planning.yaml`は通常そのまま開始できます。人が主に変更する項目は以下です。
+
+| 項目 | 既定値 | 説明 |
+|---|---|---|
+| `planning_plugin` | `ompl_interface/OMPLPlanner` | 計画プラグイン |
+| `start_state_max_bounds_error` | `0.1` | 開始状態の許容境界誤差 |
+| `arm.planner_configs` | `RRTConnectkConfigDefault` | armグループで使うプランナー |
+| `range` | `0.0` | RRTConnectの最大伸長。0は自動設定 |
+
+request/response adaptersはMoveItバージョン依存性があるため、変更時は使用中のROS 2ディストリビューションのMoveIt資料を確認します。
+
+### MoveItとcontroller actionの対応
+
+`dynamixel_arm_moveit_config/config/moveit_controllers.yaml`:
+
+| 項目 | 現在値 | 変更が必要な場合 |
+|---|---|---|
+| arm action | `/follower/arm_controller/follow_joint_trajectory` | 名前空間またはcontroller名を変更したとき |
+| gripper action | `/follower/gripper_controller/gripper_cmd` | 名前空間またはcontroller名を変更したとき |
+| arm joints | `joint_1`～`joint_6` | 関節構成を変更したとき |
+| gripper joint | `gripper_joint` | グリッパ構成を変更したとき |
+
+確認コマンド:
+
+```bash
+ros2 action list
+ros2 action info /follower/arm_controller/follow_joint_trajectory
+ros2 action info /follower/gripper_controller/gripper_cmd
+```
+
+### MoveIt Servo設定
+
+`dynamixel_arm_moveit_config/config/servo.yaml`の全調整項目です。
+
+| 項目 | 現在値 | 説明 |
+|---|---|---|
+| `command_in_type` | `speed_units` | 入力をm/s、rad/sとして扱う |
+| `scale.linear` | `0.15` | 並進入力スケール |
+| `scale.rotational` | `0.4` | 回転入力スケール |
+| `scale.joint` | `0.5` | 関節入力スケール |
+| `planning_frame` | `base_link` | 計画基準フレーム |
+| `move_group_name` | `arm` | SRDFのMoveItグループ名 |
+| `ee_frame_name` | `tool0` | エンドエフェクタ基準フレーム |
+| `robot_link_command_frame` | `tool0` | ロボット相対指令フレーム |
+| `publish_period` | `0.02` s | 出力周期。50 Hz相当 |
+| `low_latency_mode` | `false` | 低遅延動作を使用するか |
+| `incoming_command_timeout` | `0.15` s | 入力途絶判定 |
+| `num_outgoing_halt_msgs_to_publish` | `4` | 停止時に送るhalt指令数 |
+| `command_out_type` | `trajectory_msgs/JointTrajectory` | controllerへ送る型 |
+| `command_out_topic` | `/follower/arm_controller/joint_trajectory` | 軌道controller入力 |
+| `joint_topic` | `/follower/joint_states` | 関節状態入力 |
+| `status_topic` | `~/status` | Servo状態。現在は`/servo_node/status` |
+| `cartesian_command_in_topic` | `~/delta_twist_cmds` | Cartesian入力 |
+| `joint_command_in_topic` | `~/delta_joint_cmds` | JointJog入力 |
+| `publish_joint_positions` | `true` | 位置を出力へ含める |
+| `publish_joint_velocities` | `true` | 速度を出力へ含める |
+| `publish_joint_accelerations` | `false` | 加速度を出力へ含める |
+| `check_collisions` | `true` | 衝突監視を有効化 |
+| `collision_check_rate` | `10.0` Hz | 衝突確認周期 |
+| `self_collision_proximity_threshold` | `0.01` m | 自己衝突接近しきい値 |
+| `scene_collision_proximity_threshold` | `0.02` m | 環境衝突接近しきい値 |
+| `lower_singularity_threshold` | `15.0` | 特異点減速開始しきい値 |
+| `hard_stop_singularity_threshold` | `30.0` | 特異点停止しきい値 |
+| `joint_limit_margin` | `0.1` rad | 関節限界手前の余裕 |
+| `halt_all_joints_in_joint_mode` | `true` | 停止時に全関節をhalt |
+| `smoothing_filter_plugin_name` | Butterworth | 出力平滑化プラグイン |
+
+初回はテレオペ側の速度とServo側のスケールの両方を小さくし、衝突監視を無効化せずに確認します。Servo設定名や意味はMoveItのバージョンで変わる可能性があるため、Jazzy以外へ移行するときは公式サンプルと比較してください。
+
+### RViz2設定
+
+`dynamixel_arm_description/rviz/follower.rviz`では主に以下を人が変更できます。
+
+- `Fixed Frame`: 通常`base_link`
+- RobotModelのDescription Topic
+- Grid、TF、Planning SceneなどのDisplay
+- カメラ視点、背景色
+
+MoveIt MotionPlanningパネルを恒久的に使う場合は、RViz2上で追加・配置して設定ファイルを保存します。
+
+### `ArmClient`で人が指定する項目
+
+```python
+ArmClient(
+    namespace="/follower",
+    owner="lerobot_policy",
+    joint_names=[
+        "joint_1", "joint_2", "joint_3",
+        "joint_4", "joint_5", "joint_6",
+        "gripper_joint",
+    ],
+)
+```
+
+| 引数 | 既定値 | 説明 |
+|---|---|---|
+| `namespace` | `/follower` | APIが接続するアーム名前空間 |
+| `owner` | `lerobot` | 制御所有者としてログ・状態へ表示する一意名 |
+| `joint_names` | 標準7関節 | 外部actionで許可する関節名 |
+
+制御権取得時の`timeout_sec`は、ネットワーク遅延より十分長く、プロセス停止を速やかに検出できる値にします。
+
+```python
+arm.acquire_control(timeout_sec=1.0)
+```
+
+### ROSネットワークとDDSの任意設定
+
+複数台PCを同じネットワークで使用する場合、全端末で同じ`ROS_DOMAIN_ID`を設定します。
+
+```bash
+export ROS_DOMAIN_ID=42
+```
+
+恒久設定する場合:
+
+```bash
+echo 'export ROS_DOMAIN_ID=42' >> ~/.bashrc
+```
+
+異なるDDS実装を使う場合も全ノードで統一します。MoveIt公式が案内するCycloneDDSを使う例:
+
+```bash
+sudo apt install ros-jazzy-rmw-cyclonedds-cpp
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+```
+
+単一PCで始める場合は、既定DDSのままで構いません。
+
+### 設定変更後に再ビルドが必要か
+
+| 変更対象 | 再ビルド | 必要な操作 |
+|---|---:|---|
+| `runtime_config/*.yaml` | 不要 | 対象ノードを再起動 |
+| `src/*/config/*.yaml` | 推奨 | 対象パッケージを再ビルドし再source |
+| URDF/xacro/SRDF/RViz設定 | 推奨 | description／MoveItパッケージを再ビルド |
+| Pythonコード | `--symlink-install`なら通常不要 | ノードを再起動。確実にするなら再ビルド |
+| `msg` / `srv` | 必須 | interfacesと依存パッケージを再ビルド |
+| `package.xml` / `setup.py` / `CMakeLists.txt` | 必須 | 対象パッケージを再ビルド |
+
+パッケージを限定して再ビルドする例:
+
+```bash
+cd ~/dynamixel_arm_ws
+source /opt/ros/jazzy/setup.bash
+
+colcon build --symlink-install --packages-select \
+  dynamixel_arm_description \
+  dynamixel_arm_moveit_config \
+  dynamixel_arm_teleop
+
+source install/setup.bash
+```
+
+### 設定整合性チェックリスト
+
+実機起動前に以下が一致していることを確認します。
+
+- Dynamixel本体とYAMLのID、baudrate、Protocol
+- follower/leaderの`zero_position_raw`、`direction`、`gear_ratio`
+- follower YAML、URDF、MoveIt joint limitsの可動域と速度
+- URDFと実機の関節軸、リンク長、原点
+- SRDFのgroup名とServoの`move_group_name`
+- URDFの`tool0`とServoの`ee_frame_name`
+- ros2_control controller名とMoveIt action名
+- Servo入出力トピックとteleopトピック
+- leader mappingの関節名と両アームの関節名
+- Joyのボタン・軸番号と実デバイス出力
+- LeRobot側の関節順序、単位、名前空間
+- すべてのPCの`ROS_DOMAIN_ID`とDDS実装
 
 ## 3. ソースコードを読む順番
 
