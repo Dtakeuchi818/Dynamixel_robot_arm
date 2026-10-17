@@ -165,9 +165,10 @@ def _required(mapping, key, context):
 1件のYAML辞書を`JointConfig`へ変換します。処理順は次のとおりです。
 
 1. `direction`を整数化し、`-1`または`1`以外を拒否する。
-2. `lower_limit`と`upper_limit`を読み、下限が上限以上なら拒否する。
-3. `gear_ratio`を読み、0以下なら拒否する。
-4. 必須値と既定値をまとめて`JointConfig`へ渡す。
+2. `lower_limit_deg`と`upper_limit_deg`をradへ変換する。従来の`lower_limit`と`upper_limit`も受け付けるが、両形式の混在を拒否する。
+3. 変換後の下限が上限以上なら拒否する。
+4. `gear_ratio`を読み、0以下なら拒否する。
+5. 必須値と既定値をまとめて`JointConfig`へ渡す。
 
 既定値は`gear_ratio=1.0`、`zero_position_raw=2048`、`max_command_step=0.05`、`effort_per_ampere=1.0`です。既定値が実機に正しいとは限らないため、校正値を明示することが推奨されます。
 

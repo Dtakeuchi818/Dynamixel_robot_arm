@@ -240,7 +240,8 @@ USBシリアルportと全モータ共通baudrateを指定します。`read_timeo
 - `direction`: 関節正方向。±1のみ
 - `zero_position_raw`: 関節角0 radに対応するエンコーダ値
 - `gear_ratio`: モータ回転／関節回転
-- `lower_limit`, `upper_limit`: 書込み直前の位置制限[rad]
+- `lower_limit_deg`, `upper_limit_deg`: 書込み直前の位置制限[deg]。読み込み時にradへ変換
+- `lower_limit`, `upper_limit`: 従来互換の位置制限[rad]。deg形式と混在不可
 - `velocity_limit`: MotorIoNodeの1周期変化制限[rad/s]
 - `max_command_step`: 1メッセージで変えてよい最大角[rad]
 - `effort_per_ampere`: 電流Aからeffort推定値への係数

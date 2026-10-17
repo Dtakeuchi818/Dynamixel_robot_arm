@@ -1,5 +1,6 @@
 """YAML設定を型付き設定へ変換し、安全上重要な項目を検証する。"""
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -62,13 +63,34 @@ def _required(mapping: dict[str, Any], key: str, context: str) -> Any:
     return mapping[key]
 
 
+def _parse_position_limits(data: dict[str, Any], context: str) -> tuple[float, float]:
+    """YAMLの関節位置制限を読み、内部単位のradで返す。"""
+
+    degree_keys = ("lower_limit_deg", "upper_limit_deg")
+    radian_keys = ("lower_limit", "upper_limit")
+    has_degrees = any(key in data for key in degree_keys)
+    has_radians = any(key in data for key in radian_keys)
+
+    if has_degrees and has_radians:
+        raise ConfigurationError(
+            f"{context} の位置制限はdeg形式とrad形式を混在させないでください"
+        )
+    if has_degrees:
+        lower = math.radians(float(_required(data, "lower_limit_deg", context)))
+        upper = math.radians(float(_required(data, "upper_limit_deg", context)))
+    else:
+        # 既存設定との互換性のため、接尾辞のないキーはradとして扱う。
+        lower = float(_required(data, "lower_limit", context))
+        upper = float(_required(data, "upper_limit", context))
+    return lower, upper
+
+
 def _parse_joint(data: dict[str, Any], index: int) -> JointConfig:
     context = f"joints[{index}]"
     direction = int(_required(data, "direction", context))
     if direction not in (-1, 1):
         raise ConfigurationError(f"{context}.direction は -1 または 1 にしてください")
-    lower = float(_required(data, "lower_limit", context))
-    upper = float(_required(data, "upper_limit", context))
+    lower, upper = _parse_position_limits(data, context)
     if lower >= upper:
         raise ConfigurationError(f"{context} の関節範囲が逆転しています")
     gear_ratio = float(data.get("gear_ratio", 1.0))
@@ -123,4 +145,3 @@ def load_arm_config(path: str | Path) -> ArmConfig:
                       read_timeout_ms=int(bus_raw.get("read_timeout_ms", 20))),
         joints=joints,
     )
-

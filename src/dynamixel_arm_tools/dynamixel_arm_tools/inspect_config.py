@@ -1,6 +1,7 @@
 """実機へ接続せず、アーム設定ファイルを読み取り検査する。"""
 
 import argparse
+import math
 
 from dynamixel_arm_core import load_arm_config
 
@@ -15,5 +16,7 @@ def main() -> None:
     for joint in config.joints:
         print(
             f"{joint.name:16s} ID={joint.motor_id:3d} model={joint.model:8s} "
-            f"range=[{joint.lower_limit:.3f}, {joint.upper_limit:.3f}] rad"
+            f"range=[{math.degrees(joint.lower_limit):.2f}, "
+            f"{math.degrees(joint.upper_limit):.2f}] deg "
+            f"([{joint.lower_limit:.3f}, {joint.upper_limit:.3f}] rad)"
         )

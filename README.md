@@ -669,8 +669,8 @@ joints:
     direction: 1
     zero_position_raw: 2048
     gear_ratio: 1.0
-    lower_limit: -3.14
-    upper_limit: 3.14
+    lower_limit_deg: -180.0
+    upper_limit_deg: 180.0
     velocity_limit: 0.7
     max_command_step: 0.04
     effort_per_ampere: 1.0
@@ -740,8 +740,10 @@ udevadm info --query=property --name=/dev/ttyUSB0
 | `direction` | 必須 | `1` / `-1` | なし | 実機正方向とロボット関節正方向の対応 |
 | `zero_position_raw` | 任意 | encoder count | `2048` | 関節角度0 radに対応するPresent Position生値 |
 | `gear_ratio` | 任意 | 正のnumber | `1.0` | モータ角／出力関節角。外部減速なしなら1.0 |
-| `lower_limit` | 必須 | rad | なし | ソフトウェア下限。`upper_limit`未満 |
-| `upper_limit` | 必須 | rad | なし | ソフトウェア上限 |
+| `lower_limit_deg` | 条件付き必須 | deg | なし | 推奨形式のソフトウェア下限。`upper_limit_deg`未満 |
+| `upper_limit_deg` | 条件付き必須 | deg | なし | 推奨形式のソフトウェア上限 |
+| `lower_limit` | 条件付き必須 | rad | なし | 従来形式のソフトウェア下限。deg形式と混在不可 |
+| `upper_limit` | 条件付き必須 | rad | なし | 従来形式のソフトウェア上限。deg形式と混在不可 |
 | `velocity_limit` | 必須 | rad/s | なし | 指令変化量制限に使用する最大速度 |
 | `max_command_step` | 任意 | rad/callback | `0.05` | 1指令で許容する最大角度変化 |
 | `effort_per_ampere` | 任意 | N·m/A相当 | `1.0` | 電流から`JointState.effort`への換算係数 |
@@ -752,6 +754,8 @@ udevadm info --query=property --name=/dev/ttyUSB0
 motor_rad = (raw - zero_position_raw) × 2π / 4096
 joint_rad = direction × motor_rad / gear_ratio
 ```
+
+`lower_limit_deg`と`upper_limit_deg`は読み込み時にradへ変換されます。内部処理、ROSメッセージ、URDFの単位は従来どおりradです。従来の`lower_limit`と`upper_limit`も読み込めますが、1関節内でdeg形式とrad形式を混在させると設定エラーになります。
 
 位置指令に適用される1周期の最大変化は、おおむね次の小さい方です。
 
@@ -782,7 +786,7 @@ ros2 run dynamixel_arm_tools scan_bus \
 5. 関節を設計上の正方向へ少し動かし、ROS角度が増えるか確認する。
 6. 減る場合は`direction`を`1`から`-1`、またはその逆へ変更する。
 7. 外部減速がある場合、モータ回転角／出力関節角を`gear_ratio`へ設定する。
-8. 機械的ストッパより余裕を持たせて`lower_limit`と`upper_limit`を決める。
+8. 機械的ストッパより余裕を持たせ、0姿勢基準の関節角度をdegで`lower_limit_deg`と`upper_limit_deg`へ設定する。
 
 設定を表示して構造を確認します。
 
@@ -1632,7 +1636,7 @@ cp \
 - `zero_position_raw`
 - `direction`
 - `gear_ratio`
-- `lower_limit` / `upper_limit`
+- `lower_limit_deg` / `upper_limit_deg`
 - `velocity_limit`
 - `max_command_step`
 - `effort_per_ampere`
