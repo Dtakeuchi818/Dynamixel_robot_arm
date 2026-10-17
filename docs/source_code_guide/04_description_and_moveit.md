@@ -28,6 +28,8 @@ URDFはリンクと関節から成るロボットの木構造です。xacroを�
 
 ```xml
 <xacro:property name="base_height" value="0.10"/>
+<xacro:property name="base_width" value="0.16"/>
+<xacro:property name="base_depth" value="0.16"/>
 <xacro:property name="link_1_length" value="0.16"/>
 ...
 ```
@@ -56,7 +58,7 @@ URDFはリンクと関節から成るロボットの木構造です。xacroを�
 
 ### baseと6リンク
 
-`base_link`は固定基準となる円柱です。続く`xacro:simple_link`呼出しで`link_1`～`link_6`を作ります。`prefix`はリンク名に付きますが、後述の可動joint名には付きません。このためリーダーのTF表示を有効にする場合、リンク名とjoint名のprefix方針を実際の`JointState`名と合わせて再確認する必要があります。
+`base_link`は固定基準となる直方体です。X、Y、Z方向の寸法はそれぞれ`base_width`、`base_depth`、`base_height`で指定します。原点は台座底面中央にあり、表示形状、衝突形状、重心は+Z方向へ`base_height / 2`移動しています。`joint_1`は台座上面の`z=base_height`にあります。続く`xacro:simple_link`呼出しで`link_1`～`link_6`を作ります。`prefix`はリンク名に付きますが、後述の可動joint名には付きません。このためリーダーのTF表示を有効にする場合、リンク名とjoint名のprefix方針を実際の`JointState`名と合わせて再確認する必要があります。
 
 ### 6個の回転関節
 

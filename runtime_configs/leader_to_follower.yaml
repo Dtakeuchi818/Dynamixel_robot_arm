@@ -1,0 +1,9 @@
+# 実機校正後にdirection、scale、offsetを更新する。
+joints:
+  joint_1: {leader: joint_1, direction: 1, scale: 1.0, offset: 0.0}
+  joint_2: {leader: joint_2, direction: 1, scale: 1.0, offset: 0.0}
+  joint_3: {leader: joint_3, direction: 1, scale: 1.0, offset: 0.0}
+  joint_4: {leader: joint_4, direction: 1, scale: 1.0, offset: 0.0}
+  joint_5: {leader: joint_5, direction: 1, scale: 1.0, offset: 0.0}
+  joint_6: {leader: joint_6, direction: 1, scale: 1.0, offset: 0.0}
+  gripper_joint: {leader: gripper_joint, direction: 1, scale: 1.0, offset: 0.0}
