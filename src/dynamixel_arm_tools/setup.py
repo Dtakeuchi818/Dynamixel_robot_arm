@@ -19,6 +19,7 @@ setup(
     entry_points={"console_scripts": [
         "scan_bus = dynamixel_arm_tools.scan_bus:main",
         "inspect_config = dynamixel_arm_tools.inspect_config:main",
+        "check_motor = dynamixel_arm_tools.check_motor:main",
         "simulation_visualizer = dynamixel_arm_tools.simulation_visualizer:main",
     ]},
 )

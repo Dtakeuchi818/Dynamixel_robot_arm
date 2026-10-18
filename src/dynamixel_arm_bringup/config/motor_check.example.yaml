@@ -1,0 +1,24 @@
+# URDF不要の1軸チェック用。ID・型式・原点・可動域は実機に合わせる。
+# expected_model_number未設定では、状態読出しだけが可能。
+arm:
+  name: motor_check
+  role: follower
+  read_only: false
+  torque_on_activate: false
+  bus_watchdog_ms: 500
+bus:
+  port: /dev/ttyUSB0
+  baudrate: 3000000
+  protocol_version: 2.0
+joints:
+  - name: joint_1
+    id: 1
+    model: XM430
+    expected_model_number: null
+    direction: 1
+    zero_position_raw: 2048
+    gear_ratio: 1.0
+    lower_limit: -0.10
+    upper_limit: 0.10
+    velocity_limit: 0.05
+    max_command_step: 0.01

@@ -8,6 +8,8 @@ Dynamixel通信、リーダー・フォロワー、状態取得、外部APIはMo
 
 ## 1. 全体構成
 
+まず最小限の設定で実機の通信・1軸動作だけを確認したい場合は、[最小設定で実機を確認する](docs/first_hardware_check.md)を参照してください。専用の`motor_check.example.yaml`と`check_motor`で、URDFやMoveItを設定する前に状態読出しと微小動作を試せます。
+
 ```text
 LeRobot / VLA（別ワークスペース）
         │  dynamixel_arm_api / ROS 2 topics
@@ -338,6 +340,7 @@ LeRobotなど、別プロジェクトへ公開するMoveIt非依存のPython API
 |---|---|
 | `scan_bus.py` | Torqueへ触れず、IDとモデル番号を探索 |
 | `inspect_config.py` | 実機へ接続せずYAML設定を読込み・表示 |
+| `check_motor.py` | URDF不要で指定した1軸の状態読出し・計画確認・微小動作 |
 | `simulation_visualizer.py` | 手先、軌跡、速度矢印、関節指令値をRViz Marker化 |
 
 ### 2.11 `docs`
