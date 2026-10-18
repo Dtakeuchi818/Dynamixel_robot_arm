@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import math
+import signal
 import threading
 from time import monotonic
 
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import JointState as JointStateMsg
 
 from dynamixel_arm_core import DynamixelBus, load_arm_config
-from dynamixel_arm_core.exceptions import DynamixelArmError
+from dynamixel_arm_core.exceptions import DynamixelArmError, SafetyViolationError
 from dynamixel_arm_core.transport import DynamixelSdkTransport, FakeTransport
 
 
@@ -68,10 +71,14 @@ class MotorIoNode(Node):
                 10,
             )
 
-        self._connect_safely()
         rate = float(self.get_parameter("update_rate_hz").value)
         if rate <= 0.0:
             raise RuntimeError("update_rate_hzは正値にしてください")
+        try:
+            self._connect_safely()
+        except BaseException:
+            self.destroy_node()
+            raise
         self._timer = self.create_timer(1.0 / rate, self._update)
         self._diagnostic_timer = self.create_timer(1.0, self._publish_diagnostics)
 
@@ -83,8 +90,20 @@ class MotorIoNode(Node):
             self.bus.set_torque(False)
             self.get_logger().info(f"{self.config.name}: 読取専用・Torque OFFで接続しました")
             return
+        # Watchdog=-1ではGoal Positionが書込み禁止。古い目標を再開しないよう
+        # Torque OFF → Watchdog解除 → 現在角を目標へ設定、の順を守る。
+        self.bus.set_torque(False)
+        self.bus.clear_watchdog()
         snapshot = self.bus.read_snapshot()
         self._last_snapshot = snapshot
+        for joint in self.config.joints:
+            position = snapshot.joints[joint.name].position
+            if not math.isfinite(position) or not joint.lower_limit <= position <= joint.upper_limit:
+                raise SafetyViolationError(
+                    f"{joint.name}: 起動時角度 {position:.6f} rad が設定範囲 "
+                    f"[{joint.lower_limit:.6f}, {joint.upper_limit:.6f}] 外です。"
+                    "現在姿勢を変更せずTorque OFFで起動を拒否します"
+                )
         self._last_applied = {name: state.position for name, state in snapshot.joints.items()}
         self.bus.write_positions(self._last_applied)
         self.bus.configure_watchdog()
@@ -191,27 +210,72 @@ class MotorIoNode(Node):
                     KeyValue(key=f"{name}.hardware_error", value=str(state.hardware_error)),
                 ])
         array.status.append(status)
+        try:
+            with self._lock:
+                control_status = self.bus.read_control_status()
+            for name, values in control_status.items():
+                status.values.extend(
+                    KeyValue(key=f"{name}.{key}", value=str(value))
+                    for key, value in values.items()
+                )
+            watchdog_errors = [
+                name for name, values in control_status.items()
+                if values["bus_watchdog_raw"] == 255
+            ]
+            if watchdog_errors:
+                status.level = DiagnosticStatus.ERROR
+                status.message = "Bus Watchdog timeout（位置指令書込み禁止）: " + ", ".join(watchdog_errors)
+        except DynamixelArmError as exc:
+            status.level = DiagnosticStatus.ERROR
+            status.message = f"制御レジスタ読戻し失敗: {exc}"
         self._diagnostic_pub.publish(array)
 
     def destroy_node(self) -> bool:
         """設定に従ってTorqueを切り、安全にポートを閉じる。"""
 
-        try:
-            if self.bus.connected:
-                if bool(self.get_parameter("torque_off_on_shutdown").value):
-                    self.bus.set_torque(False)
+        for timer_name in ("_timer", "_diagnostic_timer"):
+            timer = getattr(self, timer_name, None)
+            if timer is not None:
+                timer.cancel()
+        with self._lock:
+            try:
+                if self.bus.connected:
+                    if bool(self.get_parameter("torque_off_on_shutdown").value):
+                        self.bus.set_torque(False)
+                        self._torque_enabled = False
+                        self.get_logger().info("終了処理: Torque OFF")
+            except DynamixelArmError as exc:
+                self.get_logger().error(f"Torque OFFに失敗しました: {exc}")
+            finally:
                 self.bus.disconnect()
-        except DynamixelArmError as exc:
-            self.get_logger().error(f"終了処理に失敗しました: {exc}")
         return super().destroy_node()
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = MotorIoNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
+    # SDK通信をKeyboardInterruptで中断するとis_usingが残るため、
+    # シグナルは終了要求だけを記録し、通信完了後にクリーンアップする。
+    stop_requested = False
 
+    def request_stop(signum, frame):
+        nonlocal stop_requested
+        stop_requested = True
+
+    previous_handlers = {
+        sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)
+    }
+    node = None
+    try:
+        rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+        node = MotorIoNode()
+        while rclpy.ok() and not stop_requested:
+            rclpy.spin_once(node, timeout_sec=0.1)
+    except ExternalShutdownException:
+        pass
+    finally:
+        try:
+            if node is not None:
+                node.destroy_node()
+        finally:
+            rclpy.try_shutdown()
+            for sig, handler in previous_handlers.items():
+                signal.signal(sig, handler)

@@ -25,4 +25,6 @@
   <disable_collisions link1="link_5" link2="link_6" reason="Adjacent"/>
   <disable_collisions link1="link_6" link2="tool0" reason="Adjacent"/>
   <disable_collisions link1="tool0" link2="gripper_link" reason="Adjacent"/>
+  <!-- tool0は衝突形状を持たない固定フレーム。実際の取付部同士も除外する。 -->
+  <disable_collisions link1="link_6" link2="gripper_link" reason="Adjacent"/>
 </robot>

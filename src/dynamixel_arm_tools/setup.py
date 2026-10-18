@@ -1,3 +1,4 @@
+from glob import glob
 from setuptools import find_packages, setup
 
 package_name = "dynamixel_arm_tools"
@@ -9,6 +10,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
+        (f"share/{package_name}/config", glob("config/*.yaml")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -20,6 +22,7 @@ setup(
         "scan_bus = dynamixel_arm_tools.scan_bus:main",
         "inspect_config = dynamixel_arm_tools.inspect_config:main",
         "check_motor = dynamixel_arm_tools.check_motor:main",
+        "ptp = dynamixel_arm_tools.ptp:cli",
         "simulation_visualizer = dynamixel_arm_tools.simulation_visualizer:main",
     ]},
 )

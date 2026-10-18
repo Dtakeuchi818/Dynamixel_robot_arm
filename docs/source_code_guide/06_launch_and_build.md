@@ -164,7 +164,7 @@ MoveIt Servoだけでも運動学設定を持ちますが、planning scene等の
 3. `start_keyboard=true`なら、設定YAML付きのkeyboard nodeを起動する。
 4. `simulation_visualizer`を起動する。
 5. `use_rviz=true`なら`keyboard_simulator.rviz`でRViz2を起動する。
-6. `auto_start_servo=true`なら、3秒後に`ros2 service call /servo_node/start_servo`を別processで実行する。
+6. `auto_start_servo=true`なら、3秒後に`ros2 service call /servo_node/switch_command_type`を別processで実行する。
 
 Servo開始を`TimerAction`で少し遅らせるのは、servo nodeのservice生成前にCLIを開始しないためです。ROS CLIはserviceが利用可能になるまで待ち、成功後に終了します。
 

@@ -10,6 +10,7 @@ from time import monotonic
 import rclpy
 from control_msgs.msg import JointJog
 from geometry_msgs.msg import TwistStamped
+from moveit_msgs.srv import ServoCommandType
 from rclpy.node import Node
 
 
@@ -38,8 +39,11 @@ class KeyboardReader:
         if os.name == "nt":
             import msvcrt
             return msvcrt.getwch() if msvcrt.kbhit() else None
-        readable, _, _ = select.select([sys.stdin], [], [], 0.0)
-        return sys.stdin.read(1) if readable else None
+        # TextIOWrapper.read(1)は後続文字まで先読みする。selectはその内部
+        # バッファを見ないため、関節選択や符号が遅れて処理されてしまう。
+        descriptor = sys.stdin.fileno()
+        readable, _, _ = select.select([descriptor], [], [], 0.0)
+        return os.read(descriptor, 1).decode("ascii", errors="ignore") if readable else None
 
     def close(self) -> None:
         if self._old_settings is not None:
@@ -58,6 +62,14 @@ class KeyboardServo(Node):
         self.declare_parameter("command_timeout_sec", 0.15)
         self.declare_parameter("twist_topic", "/servo_node/delta_twist_cmds")
         self.declare_parameter("joint_topic", "/servo_node/delta_joint_cmds")
+        self.declare_parameter("command_type_service", "/servo_node/switch_command_type")
+        self._command_type_client = self.create_client(
+            ServoCommandType, str(self.get_parameter("command_type_service").value)
+        )
+        self._command_type_future = None
+        self._command_type_requested_at = 0.0
+        self._requested_mode = None
+        self._confirmed_mode = None
         self._twist_pub = self.create_publisher(
             TwistStamped, str(self.get_parameter("twist_topic").value), 10
         )
@@ -69,17 +81,58 @@ class KeyboardServo(Node):
         self._selected_joint = 1
         self._last_input = monotonic()
         self._sent_stop = True
+        self._motion_key = None
         self.create_timer(0.02, self._poll)
+        self.create_timer(0.5, self._sync_command_type)
         print(HELP, flush=True)
+
+    def _sync_command_type(self) -> None:
+        """Servoの再起動後も入力形式を再設定し、応答後に指令を許可する。"""
+        if not self._command_type_client.service_is_ready():
+            self._confirmed_mode = None
+            if self._command_type_future is not None:
+                self._command_type_client.remove_pending_request(self._command_type_future)
+                self._command_type_future = None
+            return
+        if self._command_type_future is not None:
+            if not self._command_type_future.done():
+                if monotonic() - self._command_type_requested_at < 2.0:
+                    return
+                self._command_type_client.remove_pending_request(self._command_type_future)
+                self._command_type_future = None
+                self._confirmed_mode = None
+                return
+            try:
+                response = self._command_type_future.result()
+                if response.success and self._requested_mode == self._mode:
+                    if self._confirmed_mode != self._mode:
+                        self.get_logger().info(f"Servo入力形式を設定しました: {self._mode}")
+                    self._confirmed_mode = self._mode
+                else:
+                    self._confirmed_mode = None
+            except Exception as exc:
+                self._confirmed_mode = None
+                self.get_logger().warning(f"Servo入力形式の設定に失敗: {exc}")
+            self._command_type_future = None
+        # 短い再起動ではサービス消失を検知できないため、確認後も定期的に再設定する。
+        request = ServoCommandType.Request()
+        request.command_type = request.TWIST if self._mode == "cartesian" else request.JOINT_JOG
+        self._requested_mode = self._mode
+        self._command_type_requested_at = monotonic()
+        self._command_type_future = self._command_type_client.call_async(request)
 
     def _poll(self) -> None:
         key = self._reader.read()
         if key:
             self._handle_key(key.lower())
-            self._last_input = monotonic()
-            self._sent_stop = False
         timeout = float(self.get_parameter("command_timeout_sec").value)
-        if not self._sent_stop and monotonic() - self._last_input > timeout:
+        if self._motion_key is not None and monotonic() - self._last_input <= timeout:
+            if self._confirmed_mode == self._mode:
+                if self._mode == "joint":
+                    self._publish_joint(-1.0 if self._motion_key == "-" else 1.0)
+                else:
+                    self._publish_twist(self._motion_key)
+        elif not self._sent_stop:
             self._publish_zero()
             self._sent_stop = True
 
@@ -89,22 +142,32 @@ class KeyboardServo(Node):
             rclpy.shutdown()
             return
         if key == "m":
+            self._publish_zero()
             self._mode = "joint" if self._mode == "cartesian" else "cartesian"
+            self._confirmed_mode = None
+            self._sync_command_type()
             self.get_logger().info(f"操作モード: {self._mode}")
             return
         if key == " ":
             self._publish_zero()
             return
         if key in "123456":
+            self._publish_zero()
             self._selected_joint = int(key)
             self.get_logger().info(f"選択関節: joint_{self._selected_joint}")
             return
+        if self._confirmed_mode != self._mode:
+            return
         if self._mode == "joint":
             if key in {"+", "=", "-"}:
-                direction = -1.0 if key == "-" else 1.0
-                self._publish_joint(direction)
+                self._motion_key = key
+                self._last_input = monotonic()
+                self._sent_stop = False
             return
-        self._publish_twist(key)
+        if key in "wsadrfuoikjl":
+            self._motion_key = key
+            self._last_input = monotonic()
+            self._sent_stop = False
 
     def _publish_twist(self, key: str) -> None:
         linear = float(self.get_parameter("linear_speed").value)
@@ -119,7 +182,7 @@ class KeyboardServo(Node):
         }
         if key not in values:
             return
-        vx, vy, vz, wx, wy, wz = values[key]
+        vx, vy, vz, wx, wy, wz = map(float, values[key])
         message = TwistStamped()
         message.header.stamp = self.get_clock().now().to_msg()
         message.header.frame_id = str(self.get_parameter("planning_frame").value)
@@ -135,6 +198,11 @@ class KeyboardServo(Node):
         self._joint_pub.publish(message)
 
     def _publish_zero(self) -> None:
+        self._motion_key = None
+        self._sent_stop = True
+        if self._mode == "joint":
+            self._publish_joint(0.0)
+            return
         message = TwistStamped()
         message.header.stamp = self.get_clock().now().to_msg()
         message.header.frame_id = str(self.get_parameter("planning_frame").value)

@@ -31,6 +31,7 @@ class ArmClient:
         namespace: str = "/follower",
         owner: str = "lerobot",
         joint_names: Sequence[str] | None = None,
+        state_topic: str = "joint_states",
     ) -> None:
         self._owns_rclpy = not rclpy.ok()
         if self._owns_rclpy:
@@ -43,13 +44,14 @@ class ArmClient:
         ])
         self._lock = Lock()
         self._latest_joint_state: JointState | None = None
+        self._observation_received_at: float | None = None
         self._latest_status: ArmStatus | None = None
         self._token = ""
         self._closed = False
 
         self._command_pub = self._node.create_publisher(JointState, "commands/lerobot", 10)
         self._heartbeat_pub = self._node.create_publisher(String, "control_heartbeat", 10)
-        self._node.create_subscription(JointState, "joint_states", self._on_joint_state, 10)
+        self._node.create_subscription(JointState, state_topic, self._on_joint_state, 10)
         status_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._node.create_subscription(ArmStatus, "arm_status", self._on_status, status_qos)
         self._acquire_client = self._node.create_client(AcquireControl, "acquire_control")
@@ -66,6 +68,7 @@ class ArmClient:
     def _on_joint_state(self, message: JointState) -> None:
         with self._lock:
             self._latest_joint_state = deepcopy(message)
+            self._observation_received_at = monotonic()
 
     def _on_status(self, message: ArmStatus) -> None:
         with self._lock:
@@ -133,13 +136,16 @@ class ArmClient:
             raise RuntimeError(response.message)
         self._token = ""
 
-    def observation(self) -> ArmObservation:
+    def observation(self, max_age_sec: float | None = None) -> ArmObservation:
         """最新観測をROS非依存の辞書形式で返す。"""
 
         with self._lock:
             message = deepcopy(self._latest_joint_state)
+            received_at = self._observation_received_at
         if message is None:
             raise RuntimeError("まだ関節状態を受信していません")
+        if max_age_sec is not None and (received_at is None or monotonic() - received_at > max_age_sec):
+            raise TimeoutError("関節状態の受信が途絶しています")
         positions = dict(zip(message.name, message.position, strict=False))
         velocities = dict(zip(message.name, message.velocity, strict=False))
         efforts = dict(zip(message.name, message.effort, strict=False))
@@ -200,8 +206,8 @@ class ArmClient:
         finally:
             self._closed = True
             self._executor.shutdown(timeout_sec=1.0)
-            self._node.destroy_node()
             self._spin_thread.join(timeout=1.0)
+            self._node.destroy_node()
             if self._owns_rclpy and rclpy.ok():
                 rclpy.shutdown()
 

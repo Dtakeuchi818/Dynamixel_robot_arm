@@ -17,6 +17,8 @@
     command_interfaces: [position]
     state_interfaces: [position, velocity]
     allow_partial_joints_goal: false
+    # Servoは非ゼロ終端速度の短い軌道を連続送信する。
+    allow_nonzero_velocity_at_trajectory_end: true
 
 /**/arm_forward_position_controller:
   ros__parameters:

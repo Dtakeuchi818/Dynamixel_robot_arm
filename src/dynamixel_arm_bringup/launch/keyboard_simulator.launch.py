@@ -80,16 +80,16 @@ def generate_launch_description() -> LaunchDescription:
         condition=IfCondition(use_rviz),
     )
 
-    # standalone版MoveIt Servoは開始サービスを呼ぶまで指令処理を開始しない。
+    # Jazzy版MoveIt Servoはサービスで入力形式を選択する（1: Twist）。
     # 少し待ってからROS CLIを起動し、サービスが現れるまでCLI側に待機させる。
     start_servo = TimerAction(
         period=3.0,
         actions=[ExecuteProcess(
             cmd=[
                 "ros2", "service", "call",
-                "/servo_node/start_servo",
-                "std_srvs/srv/Trigger",
-                "{}",
+                "/servo_node/switch_command_type",
+                "moveit_msgs/srv/ServoCommandType",
+                "{command_type: 1}",
             ],
             output="screen",
             condition=IfCondition(auto_start_servo),
@@ -113,7 +113,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "auto_start_servo",
             default_value="true",
-            description="MoveIt Servo開始サービスを自動的に呼ぶ",
+            description="MoveIt Servoの入力形式を自動的にTwistへ切り替える",
         ),
         DeclareLaunchArgument(
             "simulator_config_file",

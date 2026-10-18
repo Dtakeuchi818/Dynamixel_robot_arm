@@ -8,6 +8,7 @@ from .control_table import (
     GOAL_POSITION,
     HARDWARE_ERROR_STATUS,
     MODEL_NUMBER,
+    OPERATING_MODE,
     PRESENT_CURRENT_UNIT_AMPERE,
     PRESENT_CURRENT,
     PRESENT_INPUT_VOLTAGE,
@@ -60,10 +61,14 @@ class DynamixelBus:
     def disconnect(self) -> None:
         """リーダーは常にTorque OFF、フォロワーは呼出側の停止処理後に切断する。"""
 
-        if self.config.read_only and self._connected:
-            self.set_torque(False)
-        self.transport.close()
-        self._connected = False
+        try:
+            if self.config.read_only and self._connected:
+                self.set_torque(False)
+        finally:
+            try:
+                self.transport.close()
+            finally:
+                self._connected = False
 
     def set_torque(self, enabled: bool) -> None:
         """全モータのTorqueを同期して切り替える。"""
@@ -89,6 +94,20 @@ class DynamixelBus:
             BUS_WATCHDOG.address,
             BUS_WATCHDOG.length,
         )
+
+    def clear_watchdog(self) -> None:
+        """起動時にTorque OFFで呼び、残留したWatchdogエラーを解除する。"""
+        if self.config.read_only:
+            raise SafetyViolationError("read_onlyアームのWatchdogは変更できません")
+        self.transport.sync_write(
+            {joint.motor_id: b"\x00" for joint in self.config.joints},
+            BUS_WATCHDOG.address, BUS_WATCHDOG.length,
+        )
+        values = self.transport.sync_read(
+            list(self._joint_by_id), BUS_WATCHDOG.address, BUS_WATCHDOG.length
+        )
+        if any(unpack_little_endian(value) != 0 for value in values.values()):
+            raise SafetyViolationError("Bus Watchdogエラーを解除できませんでした")
 
     def read_snapshot(self) -> ArmSnapshot:
         """全関節の運動状態、電圧、温度、ハードウェア異常を取得する。"""
@@ -136,6 +155,24 @@ class DynamixelBus:
                 hardware_error=errors[motor_id][0],
             )
         return ArmSnapshot(joints=states)
+
+    def read_control_status(self) -> dict[str, dict[str, float | int]]:
+        """指令系レジスタを読み戻す。モータ設定は変更しない。"""
+        registers = {
+            "torque_enable_actual": TORQUE_ENABLE,
+            "operating_mode": OPERATING_MODE,
+            "bus_watchdog_raw": BUS_WATCHDOG,
+            "goal_position_raw": GOAL_POSITION,
+        }
+        result = {joint.name: {} for joint in self.config.joints}
+        for key, register in registers.items():
+            values = self.transport.sync_read(list(self._joint_by_id), register.address, register.length)
+            for motor_id, joint in self._joint_by_id.items():
+                value = unpack_little_endian(values[motor_id], signed=key == "goal_position_raw")
+                result[joint.name][key] = value
+                if key == "goal_position_raw":
+                    result[joint.name]["goal_position_rad"] = self._converters[joint.name].position_raw_to_rad(value)
+        return result
 
     def write_positions(self, positions: Mapping[str, float]) -> dict[str, float]:
         """位置指令を関節範囲へ制限し、全モータへ同期書込みする。"""

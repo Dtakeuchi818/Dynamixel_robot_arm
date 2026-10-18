@@ -337,7 +337,7 @@ MoveItConfigsBuilder("dynamixel_arm", package_name="dynamixel_arm_moveit_config"
 
 `_load_yaml()`はServo YAMLをUTF-8で読み、ROSパラメータ辞書として返します。
 
-`generate_launch_description()`はURDF、SRDF、kinematicsを`MoveItConfigsBuilder`で組み、`servo.yaml`を追加して`moveit_servo/servo_node_main`を起動します。ノード名を`servo_node`に固定するため、YAML内の`~` topicとteleopの既定topicが一致します。
+`generate_launch_description()`はURDF、SRDF、kinematicsを`MoveItConfigsBuilder`で組み、`servo.yaml`を追加して`moveit_servo/servo_node`を起動します。ノード名を`servo_node`に固定するため、YAML内の`~` topicとteleopの既定topicが一致します。
 
 このlaunchもmove_group、ros2_control、実機driverを起動しません。bringup側の複合launchが必要な要素を組み合わせます。
 

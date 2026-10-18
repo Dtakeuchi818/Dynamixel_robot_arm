@@ -1,6 +1,7 @@
 """制御モードに応じて許可された指令だけを実機ドライバへ転送する。"""
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
@@ -33,12 +34,12 @@ class CommandRouter(Node):
         self.create_subscription(
             JointState, str(self.get_parameter("state_topic").value), self._on_state, 10
         )
-        self._subscriptions = []
+        self._source_subscriptions = []
         for topic in self.SOURCE_MODES:
             subscription = self.create_subscription(
                 JointState, topic, lambda message, source=topic: self._on_command(source, message), 10
             )
-            self._subscriptions.append(subscription)
+            self._source_subscriptions.append(subscription)
 
     def _on_mode(self, message: String) -> None:
         previous = self._mode
@@ -70,6 +71,8 @@ def main(args: list[str] | None = None) -> None:
     node = CommandRouter()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

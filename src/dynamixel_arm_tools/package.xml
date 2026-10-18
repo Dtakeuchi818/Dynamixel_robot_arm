@@ -7,6 +7,8 @@
   <license>Apache-2.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>dynamixel_arm_core</exec_depend>
+  <exec_depend>dynamixel_arm_api</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>

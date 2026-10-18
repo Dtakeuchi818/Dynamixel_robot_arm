@@ -10,6 +10,8 @@ Dynamixel通信、リーダー・フォロワー、状態取得、外部APIはMo
 
 まず最小限の設定で実機の通信・1軸動作だけを確認したい場合は、[最小設定で実機を確認する](docs/first_hardware_check.md)を参照してください。専用の`motor_check.example.yaml`と`check_motor`で、URDFやMoveItを設定する前に状態読出しと微小動作を試せます。
 
+事前定義した関節角度の目標点を順番に動かす場合は、[PTP動作](docs/ptp.md)を参照してください。`ptp`はMoveIt不要で、計画表示、速度制限付き移動、到達判定、保持軸監視、JSON記録に対応します。
+
 ```text
 LeRobot / VLA（別ワークスペース）
         │  dynamixel_arm_api / ROS 2 topics
@@ -163,7 +165,7 @@ flowchart LR
 
     arm_client -.->|"/follower/acquire_control<br/>/follower/release_control<br/>/follower/stop<br/>/follower/recover"| mode
     operator -.->|"左記4 service<br/>＋ /follower/set_control_mode"| mode
-    servo_cli -.->|"/servo_node/start_servo<br/>std_srvs/srv/Trigger"| servo
+    servo_cli -.->|"/servo_node/switch_command_type<br/>moveit_msgs/srv/ServoCommandType"| servo
     motion_client ==>|"/move_action など<br/>MoveIt標準action/service"| move_group
     move_group ==>|"/follower/arm_controller/<br/>follow_joint_trajectory"| arm_controller
     move_group ==>|"/follower/gripper_controller/<br/>gripper_cmd"| gripper_controller
@@ -489,7 +491,7 @@ ros2 launch dynamixel_arm_bringup keyboard_servo.launch.py
 また、このlaunchはServoの計算ノードを起動しますが、Servo動作開始サービスは呼びません。起動後に別ターミナルで実行します。
 
 ```bash
-ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType "{command_type: 1}"
 ```
 
 キーボード入力先は`/servo_node/delta_twist_cmds`および`/servo_node/delta_joint_cmds`です。
@@ -509,7 +511,7 @@ ros2 launch dynamixel_arm_bringup keyboard_simulator.launch.py
 | `config_file` | path | `follower.example.yaml` | 関節名、可動域、速度上限を読む設定 |
 | `use_rviz` | bool | `true` | RViz2を起動する |
 | `start_keyboard` | bool | `true` | launch内でキーボードノードを起動する |
-| `auto_start_servo` | bool | `true` | `/servo_node/start_servo`を自動的に呼ぶ |
+| `auto_start_servo` | bool | `true` | `/servo_node/switch_command_type`を自動的に呼ぶ |
 | `simulator_config_file` | path | `simulator.yaml` | 初期姿勢、更新周期などのシミュレータ設定 |
 | `simulator_speed_scale` | float | `1.0` | 模擬関節速度の倍率 |
 
@@ -540,7 +542,7 @@ ros2 launch dynamixel_arm_bringup gamepad_servo.launch.py
 このlaunchでも、起動後にServo開始サービスを呼ぶ必要があります。
 
 ```bash
-ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType "{command_type: 1}"
 ```
 
 ### `lerobot_ready.launch.py`
@@ -620,7 +622,7 @@ ros2 launch dynamixel_arm_moveit_config servo.launch.py
 このlaunchだけでは実機は動きません。フォロワー、ros2_control、通常は`move_group`、入力ノードを別途起動し、最後にServoを開始します。
 
 ```bash
-ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType "{command_type: 1}"
 ```
 
 ## 設定ファイル・パラメータ完全ガイド
@@ -1978,9 +1980,9 @@ ros2 launch dynamixel_arm_moveit_config servo.launch.py
 
 ```bash
 ros2 service call \
-  /servo_node/start_servo \
-  std_srvs/srv/Trigger \
-  "{}"
+  /servo_node/switch_command_type \
+  moveit_msgs/srv/ServoCommandType \
+  "{command_type: 1}"
 ```
 
 ### ターミナル5: キーボード
@@ -2186,7 +2188,7 @@ ros2 control list_controllers \
 以下を確認します。
 
 - フォロワーが`MOVEIT_SERVO`モードである
-- `/servo_node/start_servo`を呼んだ
+- `/servo_node/switch_command_type`を呼んだ
 - `/follower/joint_states`が継続配信されている
 - Servo入力トピックへ指令が届いている
 - `arm_controller`がactiveである

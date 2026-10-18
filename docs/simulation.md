@@ -120,7 +120,7 @@ ros2 run dynamixel_arm_teleop keyboard_servo \
 | `config_file` | path | `follower.example.yaml` | 関節名、範囲、速度上限を読む設定 |
 | `use_rviz` | bool | `true` | RViz2を起動する |
 | `start_keyboard` | bool | `true` | launch内でキーボードノードを起動する |
-| `auto_start_servo` | bool | `true` | 3秒後に`/servo_node/start_servo`を呼ぶ |
+| `auto_start_servo` | bool | `true` | 3秒後に`/servo_node/switch_command_type`を呼ぶ |
 | `simulator_config_file` | path | `simulator.yaml` | 初期姿勢、更新周期、最大時間刻みを記載したROSパラメータYAML |
 | `simulator_speed_scale` | float | `1.0` | YAMLの`velocity_limit`に掛ける速度倍率 |
 
@@ -141,7 +141,7 @@ ros2 launch dynamixel_arm_bringup keyboard_simulator.launch.py \
 別ターミナルから開始します。
 
 ```bash
-ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType "{command_type: 1}"
 ```
 
 初期姿勢などを変更する場合は、`src/dynamixel_arm_bringup/config/simulator.yaml`をruntime設定ディレクトリへコピーして編集し、絶対パスで指定します。
@@ -228,7 +228,7 @@ ros2 topic echo /servo_node/delta_twist_cmds
 入力はあるがServo出力がない場合は次を確認します。
 
 ```bash
-ros2 service call /servo_node/start_servo std_srvs/srv/Trigger "{}"
+ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType "{command_type: 1}"
 ros2 topic hz /follower/joint_states
 ros2 control list_controllers --controller-manager /follower/controller_manager
 ```

@@ -82,7 +82,8 @@ def generate_launch_description() -> LaunchDescription:
             executable="ros2_control_node",
             namespace="follower",
             output="screen",
-            parameters=[robot_description, controller_file],
+            # JazzyではURDFをrobot_state_publisherのrobot_descriptionトピックから受信する。
+            parameters=[controller_file],
         ),
         Node(
             package="robot_state_publisher",
@@ -95,17 +96,20 @@ def generate_launch_description() -> LaunchDescription:
         Node(
             package="controller_manager",
             executable="spawner",
-            arguments=["joint_state_broadcaster", "--controller-manager", "/follower/controller_manager"],
+            arguments=["joint_state_broadcaster", "--controller-manager", "/follower/controller_manager",
+                       "--param-file", controller_file],
         ),
         Node(
             package="controller_manager",
             executable="spawner",
-            arguments=["arm_controller", "--controller-manager", "/follower/controller_manager"],
+            arguments=["arm_controller", "--controller-manager", "/follower/controller_manager",
+                       "--param-file", controller_file],
         ),
         Node(
             package="controller_manager",
             executable="spawner",
-            arguments=["gripper_controller", "--controller-manager", "/follower/controller_manager"],
+            arguments=["gripper_controller", "--controller-manager", "/follower/controller_manager",
+                       "--param-file", controller_file],
         ),
     ]
     return LaunchDescription([

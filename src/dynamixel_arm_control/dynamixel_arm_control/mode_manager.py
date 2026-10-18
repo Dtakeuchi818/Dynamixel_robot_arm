@@ -8,6 +8,7 @@ from uuid import uuid4
 import rclpy
 from dynamixel_arm_interfaces.msg import ArmStatus
 from dynamixel_arm_interfaces.srv import AcquireControl, Recover, ReleaseControl, SetControlMode, Stop
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
@@ -146,7 +147,9 @@ def main(args: list[str] | None = None) -> None:
     node = ModeManager()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
