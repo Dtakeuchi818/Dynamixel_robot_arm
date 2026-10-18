@@ -571,8 +571,18 @@ ros2 launch dynamixel_arm_description display.launch.py \
 |---|---|---|---|
 | `use_rviz` | bool | `true` | `false`ならRViz2を起動せずTF配信だけ行う |
 | `joint_states_topic` | topic | `/follower/joint_states` | robot_state_publisherへ渡す関節状態トピック |
+| `use_joint_state_publisher` | bool | `false` | 表示確認用に全関節0 radの模擬状態を配信する |
 
 状態の送信元として、`follower.launch.py`または同じ形式の`JointState`配信ノードが別途必要です。
+
+実機を接続せずモデル全体を確認する場合は、次のように模擬状態を有効にします。同じトピックに実機の状態を配信している場合は無効のままにしてください。
+
+```bash
+ros2 launch dynamixel_arm_description display.launch.py \
+  use_joint_state_publisher:=true
+```
+
+関節状態が届かないと可動関節のTFが生成されず、リンクが欠けて見えます。現在の表示形状は円柱と箱による仮モデルで、全関節0 radでは円柱が縦に並びます。
 
 ### `move_group.launch.py`
 

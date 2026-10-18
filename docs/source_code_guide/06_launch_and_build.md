@@ -192,6 +192,8 @@ MoveItとros2_controlを起動せず、既に発行されている関節状態�
 
 既定の関節状態は`/follower/joint_states`です。Fixed FrameはRViz設定の`base_link`です。
 
+実機なしの表示確認では`use_joint_state_publisher:=true`を指定すると、`joint_state_publisher`が同じトピックへ全関節0 radの模擬状態を配信します。既定値は`false`です。実機の状態配信と同時には有効にしません。
+
 ## MoveIt launch
 
 `dynamixel_arm_moveit_config/launch/move_group.launch.py`と`servo.launch.py`のコード構造は[04_description_and_moveit.md](04_description_and_moveit.md#moveit-launchコード)で詳しく説明しています。

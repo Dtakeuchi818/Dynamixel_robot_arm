@@ -1,4 +1,5 @@
-controller_manager:
+# Match these nodes both at the root and under a namespace such as /follower.
+/**/controller_manager:
   ros__parameters:
     update_rate: 50
     joint_state_broadcaster:
@@ -10,19 +11,19 @@ controller_manager:
     gripper_controller:
       type: position_controllers/GripperActionController
 
-arm_controller:
+/**/arm_controller:
   ros__parameters:
     joints: [joint_1, joint_2, joint_3, joint_4, joint_5, joint_6]
     command_interfaces: [position]
     state_interfaces: [position, velocity]
     allow_partial_joints_goal: false
 
-arm_forward_position_controller:
+/**/arm_forward_position_controller:
   ros__parameters:
     joints: [joint_1, joint_2, joint_3, joint_4, joint_5, joint_6]
     interface_name: position
 
-gripper_controller:
+/**/gripper_controller:
   ros__parameters:
     joint: gripper_joint
     action_monitor_rate: 20.0

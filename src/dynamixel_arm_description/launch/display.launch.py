@@ -11,6 +11,7 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description() -> LaunchDescription:
     use_rviz = LaunchConfiguration("use_rviz")
     joint_states_topic = LaunchConfiguration("joint_states_topic")
+    use_joint_state_publisher = LaunchConfiguration("use_joint_state_publisher")
     description_file = PathJoinSubstitution(
         [FindPackageShare("dynamixel_arm_description"), "urdf", "arm.urdf.xacro"]
     )
@@ -25,6 +26,19 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument("use_rviz", default_value="true"),
         DeclareLaunchArgument("joint_states_topic", default_value="/follower/joint_states"),
+        DeclareLaunchArgument(
+            "use_joint_state_publisher",
+            default_value="false",
+            description="Publish zero joint positions for a standalone model preview",
+        ),
+        Node(
+            package="joint_state_publisher",
+            executable="joint_state_publisher",
+            name="joint_state_publisher",
+            parameters=[robot_description],
+            remappings=[("/joint_states", joint_states_topic)],
+            condition=IfCondition(use_joint_state_publisher),
+        ),
         Node(
             package="robot_state_publisher",
             executable="robot_state_publisher",
