@@ -57,6 +57,10 @@ class MotorIoNode(Node):
         self._fault_message = ""
         self._torque_enabled = False
         self._timed_out = False
+        self._environment_updated_at = None
+        self._control_status = {}
+        self._control_status_error = ""
+        self._control_status_index = 0
 
         self._state_pub = self.create_publisher(
             JointStateMsg, str(self.get_parameter("state_topic").value), 10
@@ -83,6 +87,8 @@ class MotorIoNode(Node):
             self.destroy_node()
             raise
         self._timer = self.create_timer(1.0 / rate, self._update)
+        # 制御診断の4項目を250msずつずらし、各項目は1秒周期で更新する。
+        self._control_status_timer = self.create_timer(0.25, self._read_control_status)
         self._diagnostic_timer = self.create_timer(1.0, self._publish_diagnostics)
 
     def _connect_safely(self) -> None:
@@ -157,7 +163,11 @@ class MotorIoNode(Node):
 
         with self._lock:
             try:
-                snapshot = self.bus.read_snapshot()
+                refresh_environment = (self._environment_updated_at is None or
+                                       monotonic() - self._environment_updated_at >= 1.0)
+                snapshot = self.bus.read_snapshot(refresh_environment=refresh_environment)
+                if refresh_environment:
+                    self._environment_updated_at = monotonic()
                 self._last_snapshot = snapshot
                 self._publish_state(snapshot)
                 if self.config.read_only:
@@ -190,6 +200,22 @@ class MotorIoNode(Node):
         message.position = [applied[name] for name in message.name]
         self._applied_pub.publish(message)
 
+    def _read_control_status(self) -> None:
+        """1回のコールバックで1項目だけ通信し、診断配信はキャッシュを使う。"""
+        fields = ("bus_watchdog_raw", "torque_enable_actual",
+                  "operating_mode", "goal_position_raw")
+        field = fields[self._control_status_index]
+        try:
+            with self._lock:
+                values = self.bus.read_control_status(fields=(field,))
+                for name, item in values.items():
+                    self._control_status.setdefault(name, {}).update(item)
+            # 失敗した項目は次回再試行し、成功するまでエラーを保持する。
+            self._control_status_error = ""
+            self._control_status_index = (self._control_status_index + 1) % len(fields)
+        except DynamixelArmError as exc:
+            self._control_status_error = f"制御レジスタ読戻し失敗: {exc}"
+
     def _publish_diagnostics(self) -> None:
         array = DiagnosticArray()
         array.header.stamp = self.get_clock().now().to_msg()
@@ -213,30 +239,27 @@ class MotorIoNode(Node):
                     KeyValue(key=f"{name}.hardware_error", value=str(state.hardware_error)),
                 ])
         array.status.append(status)
-        try:
-            with self._lock:
-                control_status = self.bus.read_control_status()
-            for name, values in control_status.items():
-                status.values.extend(
-                    KeyValue(key=f"{name}.{key}", value=str(value))
-                    for key, value in values.items()
-                )
-            watchdog_errors = [
-                name for name, values in control_status.items()
-                if values["bus_watchdog_raw"] == 255
-            ]
-            if watchdog_errors:
-                status.level = DiagnosticStatus.ERROR
-                status.message = "Bus Watchdog timeout（位置指令書込み禁止）: " + ", ".join(watchdog_errors)
-        except DynamixelArmError as exc:
+        for name, values in self._control_status.items():
+            status.values.extend(
+                KeyValue(key=f"{name}.{key}", value=str(value))
+                for key, value in values.items()
+            )
+        watchdog_errors = [
+            name for name, values in self._control_status.items()
+            if values.get("bus_watchdog_raw") == 255
+        ]
+        if self._control_status_error:
             status.level = DiagnosticStatus.ERROR
-            status.message = f"制御レジスタ読戻し失敗: {exc}"
+            status.message = self._control_status_error
+        if watchdog_errors:
+            status.level = DiagnosticStatus.ERROR
+            status.message = "Bus Watchdog timeout（位置指令書込み禁止）: " + ", ".join(watchdog_errors)
         self._diagnostic_pub.publish(array)
 
     def destroy_node(self) -> bool:
         """設定に従ってTorqueを切り、安全にポートを閉じる。"""
 
-        for timer_name in ("_timer", "_diagnostic_timer"):
+        for timer_name in ("_timer", "_control_status_timer", "_diagnostic_timer"):
             timer = getattr(self, timer_name, None)
             if timer is not None:
                 timer.cancel()

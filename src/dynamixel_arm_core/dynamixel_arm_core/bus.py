@@ -36,6 +36,7 @@ class DynamixelBus:
         self._joint_by_name = {joint.name: joint for joint in config.joints}
         self._converters = {joint.name: JointConverter(joint) for joint in config.joints}
         self._connected = False
+        self._environment_cache = None
 
     @property
     def connected(self) -> bool:
@@ -44,6 +45,7 @@ class DynamixelBus:
     def connect(self) -> None:
         """ポートを開き、接続IDとモデル番号を検証する。"""
 
+        self._environment_cache = None
         self.transport.open()
         try:
             for joint in self.config.joints:
@@ -109,8 +111,8 @@ class DynamixelBus:
         if any(unpack_little_endian(value) != 0 for value in values.values()):
             raise SafetyViolationError("Bus Watchdogエラーを解除できませんでした")
 
-    def read_snapshot(self) -> ArmSnapshot:
-        """全関節の運動状態、電圧、温度、ハードウェア異常を取得する。"""
+    def read_snapshot(self, *, refresh_environment: bool = True) -> ArmSnapshot:
+        """運動状態と異常は毎回取得し、電圧・温度は必要時だけ更新する。"""
 
         motor_ids = list(self._joint_by_id)
         # Python版Dynamixel SDKのGroupSyncRead#getDataが安定して扱える
@@ -124,12 +126,16 @@ class DynamixelBus:
         positions = self.transport.sync_read(
             motor_ids, PRESENT_POSITION.address, PRESENT_POSITION.length
         )
-        voltages = self.transport.sync_read(
-            motor_ids, PRESENT_INPUT_VOLTAGE.address, PRESENT_INPUT_VOLTAGE.length
-        )
-        temperatures = self.transport.sync_read(
-            motor_ids, PRESENT_TEMPERATURE.address, PRESENT_TEMPERATURE.length
-        )
+        if refresh_environment or self._environment_cache is None:
+            voltages = self.transport.sync_read(
+                motor_ids, PRESENT_INPUT_VOLTAGE.address, PRESENT_INPUT_VOLTAGE.length
+            )
+            temperatures = self.transport.sync_read(
+                motor_ids, PRESENT_TEMPERATURE.address, PRESENT_TEMPERATURE.length
+            )
+            # 両方の取得成功後に更新し、通信失敗時は前回値を維持する。
+            self._environment_cache = (voltages, temperatures)
+        voltages, temperatures = self._environment_cache
         errors = self.transport.sync_read(
             motor_ids, HARDWARE_ERROR_STATUS.address, HARDWARE_ERROR_STATUS.length
         )
@@ -156,7 +162,9 @@ class DynamixelBus:
             )
         return ArmSnapshot(joints=states)
 
-    def read_control_status(self) -> dict[str, dict[str, float | int]]:
+    def read_control_status(
+        self, fields: tuple[str, ...] | None = None,
+    ) -> dict[str, dict[str, float | int]]:
         """指令系レジスタを読み戻す。モータ設定は変更しない。"""
         registers = {
             "torque_enable_actual": TORQUE_ENABLE,
@@ -165,7 +173,8 @@ class DynamixelBus:
             "goal_position_raw": GOAL_POSITION,
         }
         result = {joint.name: {} for joint in self.config.joints}
-        for key, register in registers.items():
+        for key in (registers if fields is None else fields):
+            register = registers[key]
             values = self.transport.sync_read(list(self._joint_by_id), register.address, register.length)
             for motor_id, joint in self._joint_by_id.items():
                 value = unpack_little_endian(values[motor_id], signed=key == "goal_position_raw")
