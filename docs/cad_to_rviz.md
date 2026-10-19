@@ -298,8 +298,10 @@ ros2 launch dynamixel_arm_description display.launch.py use_joint_state_publishe
 別端末で、例えばjoint_2だけを+0.2 radにした表示用状態を配信します。
 
 ```bash
-ros2 topic pub -r 20 /follower/joint_states sensor_msgs/msg/JointState "{name: [joint_1, joint_2, joint_3, joint_4, joint_5, joint_6, gripper_joint], position: [0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0]}"
+ros2 topic pub -r 20 /follower/joint_states sensor_msgs/msg/JointState "{header: auto, name: [joint_1, joint_2, joint_3, joint_4, joint_5, joint_6, gripper_joint], position: [0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0]}"
 ```
+
+`header: auto`で配信のたびに現在時刻を設定します。headerを省略すると時刻がゼロになり、`robot_state_publisher`のTF更新が抑制されてRVizの姿勢が変わらない原因になります。
 
 この手順は表示だけを起動した環境で実施してください。実機・シミュレータが同じjoint_statesを配信している状態で併用すると、モデルが交互に異なる姿勢へ切り替わります。この状態topicは実機への動作指令ではありません。
 

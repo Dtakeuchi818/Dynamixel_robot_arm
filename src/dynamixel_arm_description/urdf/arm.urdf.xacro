@@ -123,7 +123,8 @@
   </link>
   <joint name="gripper_joint" type="revolute">
     <parent link="$(arg prefix)tool0"/><child link="$(arg prefix)gripper_link"/>
-    <origin xyz="0 -0.01475 0.01690"/><axis xyz="1 0 0"/>
+    <!-- At zero angle, gripper +X -> link_6 -Z, +Y -> -X, +Z -> +Y. -->
+    <origin xyz="0 -0.01475 0.01690" rpy="${-pi / 2} ${pi / 2} 0"/><axis xyz="0 0 -1"/>
     <!-- -30.0..50.0 deg -->
     <limit lower="-0.523598776" upper="0.872664626" velocity="1.0" effort="3.0"/>
   </joint>
