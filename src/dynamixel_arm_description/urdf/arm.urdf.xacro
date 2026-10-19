@@ -22,11 +22,12 @@
   <xacro:property name="link_5_length" value="0.0660"/>
   <xacro:property name="link_6_length" value="0.070"/>
 
-  <xacro:macro name="simple_link" params="name length radius mass">
+  <!-- Visual meshes use link-local coordinates in mm; URDF uses m. -->
+  <xacro:macro name="simple_link" params="name mesh length radius mass">
     <link name="${name}">
       <visual>
-        <origin xyz="0 0 ${length / 2.0}"/>
-        <geometry><cylinder radius="${radius}" length="${length}"/></geometry>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry><mesh filename="package://dynamixel_arm_description/meshes/visual/${mesh}" scale="0.001 0.001 0.001"/></geometry>
         <material name="arm_gray"><color rgba="0.32 0.36 0.40 1"/></material>
       </visual>
       <collision>
@@ -44,8 +45,8 @@
 
   <link name="$(arg prefix)base_link">
     <visual>
-      <origin xyz="0 0 ${base_height / 2.0}"/>
-      <geometry><box size="${base_width} ${base_depth} ${base_height}"/></geometry>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dynamixel_arm_description/meshes/visual/base.STL" scale="0.001 0.001 0.001"/></geometry>
     </visual>
     <collision>
       <origin xyz="0 0 ${base_height / 2.0}"/>
@@ -63,12 +64,12 @@
     </inertial>
   </link>
 
-  <xacro:simple_link name="$(arg prefix)link_1" length="${link_1_length}" radius="0.045" mass="0.7"/>
-  <xacro:simple_link name="$(arg prefix)link_2" length="${link_2_length}" radius="0.040" mass="0.8"/>
-  <xacro:simple_link name="$(arg prefix)link_3" length="${link_3_length}" radius="0.038" mass="0.7"/>
-  <xacro:simple_link name="$(arg prefix)link_4" length="${link_4_length}" radius="0.032" mass="0.4"/>
-  <xacro:simple_link name="$(arg prefix)link_5" length="${link_5_length}" radius="0.030" mass="0.3"/>
-  <xacro:simple_link name="$(arg prefix)link_6" length="${link_6_length}" radius="0.028" mass="0.25"/>
+  <xacro:simple_link name="$(arg prefix)link_1" mesh="link_1.STL" length="${link_1_length}" radius="0.045" mass="0.7"/>
+  <xacro:simple_link name="$(arg prefix)link_2" mesh="link_2.STL" length="${link_2_length}" radius="0.040" mass="0.8"/>
+  <xacro:simple_link name="$(arg prefix)link_3" mesh="link_3.STL" length="${link_3_length}" radius="0.038" mass="0.7"/>
+  <xacro:simple_link name="$(arg prefix)link_4" mesh="link_4.STL" length="${link_4_length}" radius="0.032" mass="0.4"/>
+  <xacro:simple_link name="$(arg prefix)link_5" mesh="link_5.STL" length="${link_5_length}" radius="0.030" mass="0.3"/>
+  <xacro:simple_link name="$(arg prefix)link_6" mesh="link_6.STL" length="${link_6_length}" radius="0.028" mass="0.25"/>
 
   <joint name="joint_1" type="revolute">
     <parent link="$(arg prefix)base_link"/><child link="$(arg prefix)link_1"/>
@@ -113,7 +114,10 @@
     <origin xyz="0 0 ${link_6_length}"/>
   </joint>
   <link name="$(arg prefix)gripper_link">
-    <visual><geometry><box size="0.08 0.05 0.04"/></geometry></visual>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dynamixel_arm_description/meshes/visual/Finger.STL" scale="0.001 0.001 0.001"/></geometry>
+    </visual>
     <collision><geometry><box size="0.08 0.05 0.04"/></geometry></collision>
     <inertial><mass value="0.2"/><inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/></inertial>
   </link>
