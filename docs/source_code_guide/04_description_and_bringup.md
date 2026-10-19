@@ -2,6 +2,8 @@
 
 ## description
 
+CADから表示メッシュを作る具体的な手順は[CADからRViz表示モデルを作成する](../cad_to_rviz.md)を参照。
+
 `arm.urdf.xacro`はbase_linkから6関節、tool0、gripper_jointのリンクを定義する。形状・慣性には仮値が含まれる。関節名は外部契約のため固定し、表示の座標軸・原点は校正と一致させる。
 
 `arm_ros2_control.xacro`はtopic_based_ros2_control/TopicBasedSystemを使う。7関節のstateとposition command interfaceを定義するが、JTCは6関節だけを制御する。trigger_joint_command_threshold=-1で停止中を含め毎周期出力し、ドライバの指令タイムアウトと衝突しないようにする。

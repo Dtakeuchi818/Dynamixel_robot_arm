@@ -193,6 +193,8 @@ ros2 service call /follower/recover dynamixel_arm_interfaces/srv/Recover "{reque
 
 ## 7. RVizの見方
 
+CADから実形状のRVizモデルを作る手順：[CADからRViz表示モデルを作成する](docs/cad_to_rviz.md)。
+
 `follower.launch.py`はRVizと表示ノードを起動します。
 
 | 表示 | 意味 |
