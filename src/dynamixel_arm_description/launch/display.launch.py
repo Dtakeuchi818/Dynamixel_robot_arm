@@ -1,4 +1,4 @@
-"""MoveItを起動せず、関節状態からTFを生成してRViz2へ表示する。"""
+"""関節状態からTFを生成してRViz2へ表示する。"""
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
@@ -50,6 +50,7 @@ def generate_launch_description() -> LaunchDescription:
             package="rviz2",
             executable="rviz2",
             arguments=["-d", rviz_file],
+            remappings=[("/follower/robot_description", "/robot_description")],
             condition=IfCondition(use_rviz),
             output="screen",
         ),

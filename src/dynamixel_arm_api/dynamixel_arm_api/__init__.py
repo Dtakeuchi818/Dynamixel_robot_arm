@@ -1,6 +1,5 @@
-"""外部アプリケーションに公開する、MoveIt非依存のアームAPI。"""
-
+"""外部アプリケーション向けの状態取得・軌道実行API。"""
 from .client import ArmClient
+from .trajectory_client import TrajectoryClient
 from .types import ArmObservation, ArmRuntimeStatus
-
-__all__ = ["ArmClient", "ArmObservation", "ArmRuntimeStatus"]
+__all__ = ["ArmClient", "TrajectoryClient", "ArmObservation", "ArmRuntimeStatus"]

@@ -7,4 +7,4 @@
     # PC停止後に大きく飛ばないよう、1更新で使う経過時間を制限する。
     max_time_step_sec: 0.1
     # follower.example.yamlのjoints順。全軸0 radの特異姿勢を避ける。
-    initial_positions: [0.0, -0.5, 0.8, 0.0, -0.3, 0.0, 0.0]
+    initial_positions: [0.0, -0.3, 0.8, 0.0, -0.3, 0.0, 0.0]

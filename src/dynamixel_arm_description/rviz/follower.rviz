@@ -11,7 +11,14 @@ Visualization Manager:
       Name: RobotModel
       Enabled: true
       Description Topic:
-        Value: /robot_description
+        Value: /follower/robot_description
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Trajectory
+      Enabled: true
+      Topic:
+        Value: /follower/trajectory_markers
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
   Global Options:
     Fixed Frame: base_link
     Background Color: 48; 48; 48

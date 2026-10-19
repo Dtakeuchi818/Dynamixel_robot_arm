@@ -8,6 +8,7 @@ from time import monotonic
 
 import rclpy
 from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
 from sensor_msgs.msg import JointState
 
 from dynamixel_arm_core import load_arm_config
@@ -17,7 +18,7 @@ class JointCommandSimulator(Node):
     """Dynamixelを接続せず、位置指令へ追従する簡易関節シミュレータ。
 
     実機ドライバと同じトピックを使用するため、CommandRouterより上の経路を
-    変更せずにMoveIt Servo、キーボード操作、TF生成を確認できる。
+    変更せずに軌道実行とTF生成を確認できる。
     動力学、重力、摩擦、バックラッシュ、衝突反力は再現しない。
     """
 
@@ -38,7 +39,7 @@ class JointCommandSimulator(Node):
         standard_names = [f"joint_{index}" for index in range(1, 7)] + ["gripper_joint"]
         if list(self.config.joint_names) == standard_names:
             # 全軸0 radは直線状の特異姿勢になりやすいため、可視化しやすい姿勢を使う。
-            default_initial_positions = [0.0, -0.5, 0.8, 0.0, -0.3, 0.0, 0.0]
+            default_initial_positions = [0.0, -0.3, 0.8, 0.0, -0.3, 0.0, 0.0]
         else:
             default_initial_positions = [0.0 for _ in self.config.joints]
         self.declare_parameter("initial_positions", default_initial_positions)
@@ -177,6 +178,8 @@ def main(args: list[str] | None = None) -> None:
     node = JointCommandSimulator()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

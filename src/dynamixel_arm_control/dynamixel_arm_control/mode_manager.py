@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from time import monotonic
+import math
 from uuid import uuid4
 
 import rclpy
@@ -14,10 +15,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
 
-MODES = {
-    "DISABLED", "HOLD", "LEADER_FOLLOWER", "MOVEIT_SERVO",
-    "MOVEIT_PLAN", "LEROBOT", "REPLAY", "CALIBRATION", "FAULT",
-}
+MODES = {"DISABLED", "HOLD", "TRAJECTORY", "FAULT"}
 
 
 class ModeManager(Node):
@@ -62,11 +60,14 @@ class ModeManager(Node):
         self._status_pub.publish(status)
 
     def _acquire(self, request, response):
+        if not request.owner.strip() or not math.isfinite(request.timeout_sec) or request.timeout_sec <= 0:
+            response.message = "ownerと正の有限なtimeout_secが必要です"
+            return response
         if request.mode not in MODES - {"FAULT", "DISABLED"}:
             response.message = f"取得できないモードです: {request.mode}"
             return response
         lease_alive = self._token and monotonic() - self._last_heartbeat <= self._lease_timeout
-        if lease_alive and request.owner != self._owner:
+        if lease_alive:
             response.message = f"{self._owner} が制御中です"
             return response
         if self._mode == "FAULT":

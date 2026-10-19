@@ -19,9 +19,9 @@ setup(
     description="制御権管理、指令ルーティング、リーダー変換",
     license="Apache-2.0",
     entry_points={"console_scripts": [
+        "trajectory_server = dynamixel_arm_control.trajectory_server:main",
         "mode_manager = dynamixel_arm_control.mode_manager:main",
         "command_router = dynamixel_arm_control.command_router:main",
-        "leader_follower_mapper = dynamixel_arm_control.leader_follower_mapper:main",
     ]},
 )
 

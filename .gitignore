@@ -16,3 +16,7 @@ outputs/
 *.bag
 *.db3
 
+
+build_trajectory/
+install_trajectory/
+log_trajectory/

@@ -16,6 +16,7 @@ def generate_launch_description() -> LaunchDescription:
     simulator_config_file = LaunchConfiguration("simulator_config_file")
     simulator_speed_scale = LaunchConfiguration("simulator_speed_scale")
     initial_mode = LaunchConfiguration("initial_mode")
+    use_rviz = LaunchConfiguration("use_rviz")
     description_file = PathJoinSubstitution(
         [FindPackageShare("dynamixel_arm_description"), "urdf", "arm.urdf.xacro"]
     )
@@ -35,6 +36,14 @@ def generate_launch_description() -> LaunchDescription:
     }
 
     nodes = [
+        Node(package="dynamixel_arm_control", executable="trajectory_server", namespace="follower",
+             output="screen", parameters=[{"config_file": config_file,
+                 "use_simulator": ParameterValue(use_simulator, value_type=bool)}]),
+        Node(package="dynamixel_arm_tools", executable="trajectory_visualizer", namespace="follower",
+             parameters=[robot_description]),
+        Node(package="rviz2", executable="rviz2", arguments=["-d", PathJoinSubstitution([
+             FindPackageShare("dynamixel_arm_description"), "rviz", "follower.rviz"])],
+             condition=IfCondition(use_rviz), output="screen"),
         Node(
             package="dynamixel_arm_driver",
             executable="motor_io_node",
@@ -105,12 +114,6 @@ def generate_launch_description() -> LaunchDescription:
             arguments=["arm_controller", "--controller-manager", "/follower/controller_manager",
                        "--param-file", controller_file],
         ),
-        Node(
-            package="controller_manager",
-            executable="spawner",
-            arguments=["gripper_controller", "--controller-manager", "/follower/controller_manager",
-                       "--param-file", controller_file],
-        ),
     ]
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -139,5 +142,6 @@ def generate_launch_description() -> LaunchDescription:
             description="簡易シミュレータの速度倍率",
         ),
         DeclareLaunchArgument("initial_mode", default_value="HOLD"),
+        DeclareLaunchArgument("use_rviz", default_value="true"),
         *nodes,
     ])

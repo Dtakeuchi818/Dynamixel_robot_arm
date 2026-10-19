@@ -1,0 +1,156 @@
+"""実測記録、検査、プレビュー、開始姿勢への移動、再生を行うCLI。"""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+from time import monotonic
+import yaml
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from sensor_msgs.msg import JointState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+from dynamixel_arm_core import load_arm_config
+from dynamixel_arm_core.trajectory import Trajectory, JOINTS
+from dynamixel_arm_api.trajectory_client import TrajectoryClient
+
+
+def read(path):
+    return Trajectory.from_dict(json.loads(Path(path).read_text()))
+
+
+def record(args):
+    if Path(args.file).exists():
+        raise ValueError('記録先が存在します。新しいファイル名を指定してください')
+    mapping = yaml.safe_load(Path(args.mapping).read_text())['joints'] if args.mapping else {}
+    rclpy.init()
+    node = Node('teach_recorder')
+    samples = []
+    started = None
+    last_received = monotonic()
+    last_stamp = None
+    first_received = None
+    failure = []
+    def on_state(msg):
+        nonlocal started,last_received,last_stamp,first_received
+        try:
+            if len(msg.name) != len(msg.position) or len(set(msg.name)) != len(msg.name):
+                raise ValueError('関節状態の配列不整合・重複です')
+            stamp = msg.header.stamp.sec+msg.header.stamp.nanosec*1e-9
+            if last_stamp is not None and (stamp <= last_stamp or stamp-last_stamp > args.max_gap):
+                raise ValueError('関節状態の時刻が逆転、重複、または欠落しています')
+            source = dict(zip(msg.name,msg.position))
+            values = []
+            for name in JOINTS:
+                item = mapping.get(name,{})
+                values.append(float(item.get('direction',1))*float(item.get('scale',1))*
+                              source[item.get('leader',name)]+float(item.get('offset',0)))
+            if any(not math.isfinite(q) for q in values):
+                raise ValueError('非有限の関節状態です')
+            if started is None:
+                started = stamp
+                first_received = monotonic()
+            samples.append(dict(time=stamp-started,positions=values))
+            last_received = monotonic()
+            last_stamp = stamp
+        except (ValueError,KeyError) as exc:
+            failure.append(str(exc))
+    node.create_subscription(JointState,args.topic,on_state,10)
+    begin = monotonic()
+    print(f'記録中: {args.topic} → {args.file}（Ctrl-Cで終了・保存）',flush=True)
+    try:
+        while rclpy.ok() and not failure:
+            rclpy.spin_once(node,timeout_sec=.05)
+            if first_received is None:
+                if monotonic()-begin > args.wait_timeout:
+                    failure.append('最初の関節状態を受信できませんでした')
+            else:
+                if monotonic()-last_received > args.max_gap:
+                    failure.append('関節状態の受信が途絶しました')
+                if args.duration and monotonic()-first_received >= args.duration:
+                    break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+    if failure:
+        raise ValueError(failure[0]+'。記録を保存しません')
+    data = Trajectory.from_dict(dict(version=1,units='rad',joint_names=JOINTS,points=samples))
+    raw = data.to_dict()
+    raw['metadata'] = dict(source_topic=args.topic,mapping=args.mapping,
+                           source_config_sha256=hashlib.sha256(Path(args.source_config).read_bytes()).hexdigest()
+                           if args.source_config else None)
+    with Path(args.file).open('x') as stream:
+        json.dump(raw,stream,indent=2,allow_nan=False)
+    print(f'{len(samples)}点、{data.times[-1]:.3f}秒を保存しました')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command',required=True)
+    rec = sub.add_parser('record')
+    rec.add_argument('file')
+    rec.add_argument('--topic',default='/leader/joint_states')
+    rec.add_argument('--duration',type=float,default=0.)
+    rec.add_argument('--max-gap',type=float,default=.5)
+    rec.add_argument('--wait-timeout',type=float,default=5.)
+    rec.add_argument('--mapping')
+    rec.add_argument('--source-config')
+    for command in ('validate','preview','prepare','repeat'):
+        p = sub.add_parser(command)
+        p.add_argument('file')
+        p.add_argument('--config',required=True)
+        p.add_argument('--speed',type=float,default=1.)
+        p.add_argument('--acceleration-limit',type=float,default=2.)
+        p.add_argument('--namespace',default='/follower')
+        if command == 'prepare':
+            p.add_argument('--seconds',type=float,default=5.)
+    args = parser.parse_args()
+    try:
+        if args.command == 'record':
+            if (not math.isfinite(args.max_gap) or args.max_gap <= 0 or not math.isfinite(args.duration)
+                    or args.duration < 0 or not math.isfinite(args.wait_timeout) or args.wait_timeout <= 0):
+                raise ValueError('max-gapとwait-timeoutは正値、durationは0以上の有限値にしてください')
+            record(args)
+            return
+        data = read(args.file).scaled(args.speed)
+        config = load_arm_config(args.config)
+        if args.command == 'prepare':
+            with TrajectoryClient(args.namespace) as arm:
+                arm.wait_until_ready()
+                observed = arm.observation(max_age_sec=.3).position
+                data = Trajectory((0.,args.seconds),(tuple(observed[n] for n in JOINTS),data.positions[0]))
+                data.validate(config,args.acceleration_limit)
+                arm.execute(data)
+            return
+        data.validate(config,args.acceleration_limit)
+        if args.command == 'validate':
+            print(f'検査OK: {len(data.times)}点 / {data.times[-1]:.3f}秒')
+        elif args.command == 'preview':
+            rclpy.init()
+            node = Node('trajectory_preview_cli',namespace=args.namespace)
+            pub = node.create_publisher(JointTrajectory,'trajectory_preview',
+                                       QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            msg = JointTrajectory(joint_names=list(JOINTS))
+            for t,q,v in zip(data.times,data.positions,data.velocities()):
+                point = JointTrajectoryPoint(positions=list(q),velocities=list(v))
+                ns = round(t*1e9)
+                point.time_from_start.sec,point.time_from_start.nanosec=divmod(ns,10**9)
+                msg.points.append(point)
+            node.create_timer(.5,lambda:pub.publish(msg))
+            print('プレビュー配信中。モータは動きません。Ctrl-Cで終了。',flush=True)
+            try:
+                rclpy.spin(node)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                node.destroy_node()
+                rclpy.try_shutdown()
+        else:
+            with TrajectoryClient(args.namespace) as arm:
+                arm.execute(data)
+            print('再生成功: 実測終点の許容誤差を確認しました')
+    except (ValueError,KeyError,RuntimeError,TimeoutError,OSError) as exc:
+        parser.exit(1,f'エラー: {exc}\n')

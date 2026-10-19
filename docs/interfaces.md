@@ -1,50 +1,56 @@
-# ROSインターフェース
+# ROS・Pythonインターフェース
 
-以下はフォロワーを `/follower` 名前空間で起動した場合の名前です。
+既定namespaceは`/follower`。launch構成はこのnamespaceに固定している。Python APIのnamespace引数だけを変更してもlaunch全体は変更されない。
 
-## 状態
-
-| 名前 | 型 | 内容 |
-|---|---|---|
-| `/follower/hardware/joint_states` | `sensor_msgs/JointState` | ドライバの実機状態、または簡易シミュレータの模擬現在値 |
-| `/follower/joint_states` | `sensor_msgs/JointState` | ros2_controlが公開する標準状態 |
-| `/follower/applied_joint_command` | `sensor_msgs/JointState` | 制限適用後に実機または簡易シミュレータへ適用した目標値 |
-| `/follower/arm_status` | `dynamixel_arm_interfaces/ArmStatus` | モード、所有者、故障状態 |
-| `/follower/diagnostics` | `diagnostic_msgs/DiagnosticArray` | 通信、温度、電圧、エラー |
-| `/leader/joint_states` | `sensor_msgs/JointState` | Torque OFFリーダーの実角度 |
-
-簡易シミュレータ使用時は、次の可視化topicも使用します。
+## 外部公開
 
 | 名前 | 型 | 内容 |
 |---|---|---|
-| `/follower/simulator/markers` | `visualization_msgs/MarkerArray` | 手先位置・軌跡、速度指令矢印、関節指令値 |
+| `/follower/execute_trajectory` | `control_msgs/action/FollowJointTrajectory` | 検査・排他・監視付き実行 |
+| `/follower/joint_states` | `sensor_msgs/msg/JointState` | 標準の現在関節状態 |
+| `/follower/arm_status` | `dynamixel_arm_interfaces/msg/ArmStatus` | HOLD / TRAJECTORY / FAULT / DISABLED、所有者 |
+| `/follower/stop` | `dynamixel_arm_interfaces/srv/Stop` | FAULTへ移行 |
+| `/follower/recover` | `dynamixel_arm_interfaces/srv/Recover` | 原因除去後にHOLDへ復帰要求 |
+| `/follower/trajectory_preview` | `trajectory_msgs/msg/JointTrajectory` | 表示専用。TRANSIENT_LOCAL |
+| `/follower/trajectory_markers` | `visualization_msgs/msg/MarkerArray` | 現在・指令・予定・実測軌跡 |
 
-`/follower/diagnostics`は実機ドライバだけが発行します。簡易シミュレータはモータ温度・電圧・電流を生成しません。
+外部actionは関節順`joint_1`〜`joint_6`固定。各点はpositionsとtime_from_startのみ。時刻間隔1 ms以上、全長3600秒以下。velocities、accelerations、effort、非ゼロのheader.stampは拒否する。許容誤差は要求値をそのまま採用せずサーバ設定を適用する。feedbackはJTCのdesired/actual/error。result.error_code=0かつactionのSUCCEEDEDが成功条件。不正形式や制約違反・同時実行はgoal拒否。開始後の問題はABORTED、通常キャンセルはCANCELEDとなる。
 
-## 指令入力
+## 内部経路
 
-| トピック | 許可モード |
-|---|---|
-| `/follower/commands/leader` | `LEADER_FOLLOWER` |
-| `/follower/commands/lerobot` | `LEROBOT` |
-| `/follower/commands/replay` | `REPLAY` |
-| `/follower/commands/ros2_control` | `MOVEIT_SERVO`, `MOVEIT_PLAN` |
-| `/follower/commands/calibration` | `CALIBRATION` |
+| 名前 | 型 | 用途 |
+|---|---|---|
+| `arm_controller/follow_joint_trajectory` | FollowJointTrajectory action | JTC実行。外部から直接使用しない |
+| `commands/ros2_control` | JointState | topic-basedプラグイン→router |
+| `trajectory_enable` | Bool | 実行サーバの50 ms周期出力許可 |
+| `hardware/joint_commands` | JointState | router→driver/simulator |
+| `hardware/joint_states` | JointState | driver/simulator→controller・実行監視 |
+| `applied_joint_command` | JointState | ドライバ適用済み目標 |
+| `diagnostics` | DiagnosticArray | 実機の通信、電流、温度、電圧、エラー |
+| `control_mode` | String | モード通知。TRANSIENT_LOCAL |
+| `control_heartbeat` | String | 制御権リース用トークン |
 
-すべて位置単位radの `sensor_msgs/JointState` です。部分関節指令では未指定軸を最後の目標値に保持します。
+モード管理はAcquireControl、ReleaseControl、SetControlModeも保持する。通常の外部クライアントは利用せず、実行サーバが取得・返却する。同一owner名でも生存中のリースへの再取得は拒否する。
 
-## 制御サービス
+## サーバ設定
 
-- `/follower/acquire_control`: 所有者、モード、リース時間を指定してトークンを取得
-- `/follower/release_control`: トークンを返却してHOLDへ移行
-- `/follower/set_control_mode`: 所有中のモードを切替
-- `/follower/stop`: 所有権に関係なくFAULTへ移行するソフトウェア停止
-- `/follower/recover`: 原因除去後にFAULTからHOLDへ復帰
+`trajectory_server`ノードのROSパラメータ。既定launchの50 Hz設定に合わせる。
 
-`/follower/control_heartbeat` へトークンを送る間だけリースが維持されます。`ArmClient` はこの処理を内部で行います。
+| パラメータ | 既定値 | 意味 |
+|---|---|---|
+| `config_file` | 必須 | driverと同じ校正・制限YAML |
+| `start_tolerance` | 0.05 | 始点と実測の角度差rad |
+| `path_tolerance` | 0.15 | 実行中の角度差rad |
+| `goal_tolerance` | 0.03 | 終点の角度差rad |
+| `goal_time_tolerance` | 2.0 | 到達猶予秒 |
+| `state_timeout` | 0.3 | hardware実測の受信鮮度秒 |
+| `acceleration_limit` | 2.0 | 補間加速度上限rad/s²、全軸共通 |
+| `use_simulator` | false | 実機診断の監視を省略。実機ではtrueにしない |
 
-`stop` は指令経路を止めるための機能で、物理非常停止やモータ電源遮断の代替ではありません。
+## Python
 
-## 簡易シミュレータ
+`TrajectoryClient`は状態取得・停止・復旧を`ArmClient`から継承し、`execute(Trajectory)`、`cancel()`を提供する。ROS executorを内部スレッドで回す。1プロセスにつき原則1クライアント。executeは同期処理であり、別スレッドからcancelできる。制御権・heartbeatはサーバ所有なのでクライアントは取得しない。
 
-`follower.launch.py use_simulator:=true`では、`motor_io_node`の代わりに`joint_command_simulator`が同じhardware topicへ接続します。`use_fake_transport`と異なり、位置指令へ速度制限付きで現在値を追従させます。詳しい起動方法は[`simulation.md`](simulation.md)を参照してください。
+`Trajectory(times, positions)`はROS非依存データ型。`to_dict()` / `from_dict()`でversion=1、units=radのJSON互換形式へ変換する。`scaled(speed)`は時間だけ変更する。`validate(config, acceleration_limit)`はJTCへ送る3次曲線の極値を検査する。
+
+JSONの`metadata`は任意。記録CLIはsource_topic、mappingファイル名、指定したsource_configのSHA-256を付ける。これは来歴情報であり、再生先の校正一致を自動保証するものではない。

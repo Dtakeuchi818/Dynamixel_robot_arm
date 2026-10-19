@@ -9,7 +9,7 @@
 
   <!--
     下記寸法・質量・回転軸は仮値である。CAD測定値へ必ず置き換えること。
-    関節名は通信・MoveIt・LeRobot間の契約なので変更しない方針とする。
+    関節名は通信・軌道実行・LeRobot間の契約なので変更しない方針とする。
   -->
   <xacro:property name="base_width" value="0.12"/>
   <xacro:property name="base_depth" value="0.12"/>

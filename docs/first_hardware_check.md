@@ -1,6 +1,6 @@
 # 最小設定で実機を確認する
 
-最初はURDF、慣性、MoveIt、リーダー・フォロワー対応表を変更せず、**1モータの読出し→動作計画の確認→微小動作**を試せます。追加した`check_motor`はROSノードを起動せず、既存の通信ライブラリから指定したIDへ直接接続します。実機動作は未検証です。
+最初はURDF、慣性、教示用の関節対応表を変更せず、**1モータの読出し→動作計画の確認→微小動作**を試せます。追加した`check_motor`はROSノードを起動せず、既存の通信ライブラリから指定したIDへ直接接続します。実機動作は未検証です。
 
 ## 1. 準備とビルド
 
@@ -12,13 +12,13 @@
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-colcon build --symlink-install --packages-select dynamixel_arm_core dynamixel_arm_tools
+colcon build --symlink-install --packages-up-to dynamixel_arm_tools
 source install/setup.bash
 mkdir -p runtime_config
 cp src/dynamixel_arm_bringup/config/motor_check.example.yaml runtime_config/motor_check.yaml
 ```
 
-この確認には`topic_based_ros2_control`、MoveIt、URDFのビルドは不要です。`runtime_config/motor_check.yaml`は実機ごとの設定として保管し、ソース内のexampleは残してください。
+この確認には`topic_based_ros2_control`とURDFのビルドは不要です。`runtime_config/motor_check.yaml`は実機ごとの設定として保管し、ソース内のexampleは残してください。
 
 ## 2. 通信条件とIDだけを合わせる
 
@@ -116,6 +116,6 @@ ros2 run dynamixel_arm_tools check_motor \
 - 通信成功：ID・型式・現在位置が読み取れる。
 - 1軸動作成功：小さく動き、実測位置の到達が表示され、Torque OFFになる。
 - 他軸確認：YAMLの対象ID・型式・原点・可動域を各軸に合わせ、1軸ずつ同じ確認をする。
-- アーム運転：校正結果を通常の`follower.yaml`へ反映し、URDFの軸・寸法・制限を合わせてから、READMEのMoveIt Servoやキーボード操作へ進む。
+- アーム運転：校正結果を通常の`follower.yaml`へ反映し、URDFの軸・寸法・制限を合わせてから、READMEの軌道検査・prepare・repeatへ進む。
 
 この試験で確認できるのは通信と選択軸の小さな位置動作です。全軸の保持、衝突回避、手先の移動精度の確認には、通常のアーム設定とURDFが必要です。

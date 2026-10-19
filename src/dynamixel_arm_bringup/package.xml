@@ -15,8 +15,6 @@
   <exec_depend>dynamixel_arm_control</exec_depend>
   <exec_depend>dynamixel_arm_description</exec_depend>
   <exec_depend>dynamixel_arm_driver</exec_depend>
-  <exec_depend>dynamixel_arm_moveit_config</exec_depend>
-  <exec_depend>dynamixel_arm_teleop</exec_depend>
   <exec_depend>dynamixel_arm_tools</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>ros2cli</exec_depend>

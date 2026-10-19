@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from copy import deepcopy
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import monotonic, sleep
 
 import rclpy
 from dynamixel_arm_interfaces.msg import ArmStatus
 from dynamixel_arm_interfaces.srv import AcquireControl, Recover, ReleaseControl, Stop
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import MultiThreadedExecutor, ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
@@ -20,7 +20,7 @@ from .types import ArmObservation, ArmRuntimeStatus
 
 
 class ArmClient:
-    """ROS 2通信を隠蔽し、観測と位置指令を単純なPython APIで提供する。
+    """ROS 2通信を隠蔽し、観測・制御権・停止を単純なPython APIで提供する。
 
     このクラスは内部Executorを別スレッドで動かすため、LeRobot側はROSのspinを
     管理しなくてよい。1プロセスにつき原則1インスタンスを使用すること。
@@ -49,7 +49,6 @@ class ArmClient:
         self._token = ""
         self._closed = False
 
-        self._command_pub = self._node.create_publisher(JointState, "commands/lerobot", 10)
         self._heartbeat_pub = self._node.create_publisher(String, "control_heartbeat", 10)
         self._node.create_subscription(JointState, state_topic, self._on_joint_state, 10)
         status_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -62,8 +61,16 @@ class ArmClient:
 
         self._executor = MultiThreadedExecutor(num_threads=2)
         self._executor.add_node(self._node)
-        self._spin_thread = Thread(target=self._executor.spin, name="arm-client-ros", daemon=True)
+        self._spin_stop = Event()
+        self._spin_thread = Thread(target=self._spin, name="arm-client-ros", daemon=True)
         self._spin_thread.start()
+
+    def _spin(self) -> None:
+        try:
+            while not self._spin_stop.is_set() and rclpy.ok():
+                self._executor.spin_once(timeout_sec=0.05)
+        except ExternalShutdownException:
+            pass
 
     def _on_joint_state(self, message: JointState) -> None:
         with self._lock:
@@ -112,11 +119,11 @@ class ArmClient:
         raise TimeoutError("アームの状態を受信できませんでした")
 
     def acquire_control(self, timeout_sec: float = 1.0) -> None:
-        """LEROBOTモードの排他的制御権を取得する。"""
+        """TRAJECTORYモードの排他的制御権を取得する。"""
 
         request = AcquireControl.Request()
         request.owner = self._owner
-        request.mode = "LEROBOT"
+        request.mode = "TRAJECTORY"
         request.timeout_sec = float(timeout_sec)
         response = self._call(self._acquire_client, request)
         if not response.accepted:
@@ -144,8 +151,9 @@ class ArmClient:
             received_at = self._observation_received_at
         if message is None:
             raise RuntimeError("まだ関節状態を受信していません")
-        if max_age_sec is not None and (received_at is None or monotonic() - received_at > max_age_sec):
-            raise TimeoutError("関節状態の受信が途絶しています")
+        age = float("inf") if received_at is None else monotonic() - received_at
+        if max_age_sec is not None and age > max_age_sec:
+            raise TimeoutError(f"関節状態の受信が途絶しています（受信から{age:.3f}秒）")
         positions = dict(zip(message.name, message.position, strict=False))
         velocities = dict(zip(message.name, message.velocity, strict=False))
         efforts = dict(zip(message.name, message.effort, strict=False))
@@ -162,20 +170,6 @@ class ArmClient:
         return ArmRuntimeStatus(
             message.mode, message.control_owner, message.ready, message.faulted, message.message
         )
-
-    def send_joint_positions(self, positions: Mapping[str, float]) -> None:
-        """関節位置[rad]を送信する。制御権未取得時は送信を拒否する。"""
-
-        if not self._token:
-            raise RuntimeError("先にacquire_control()を呼んでください")
-        unknown = set(positions) - set(self._joint_names)
-        if unknown:
-            raise ValueError(f"未定義の関節名です: {sorted(unknown)}")
-        message = JointState()
-        message.header.stamp = self._node.get_clock().now().to_msg()
-        message.name = list(positions)
-        message.position = [float(positions[name]) for name in message.name]
-        self._command_pub.publish(message)
 
     def stop(self, reason: str = "外部クライアントからの停止要求") -> None:
         """ソフトウェア停止を要求し、FAULTへ遷移させる。"""
@@ -205,11 +199,16 @@ class ArmClient:
             self.release_control()
         finally:
             self._closed = True
+            self._spin_stop.set()
+            self._spin_thread.join(timeout=2.0)
             self._executor.shutdown(timeout_sec=1.0)
-            self._spin_thread.join(timeout=1.0)
+            self._destroy_waitables()
             self._node.destroy_node()
             if self._owns_rclpy and rclpy.ok():
                 rclpy.shutdown()
+
+    def _destroy_waitables(self) -> None:
+        """executor停止後、派生クラスのaction等を解放する。"""
 
     def __enter__(self) -> "ArmClient":
         return self

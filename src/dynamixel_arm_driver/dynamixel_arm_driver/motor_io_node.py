@@ -31,12 +31,15 @@ class MotorIoNode(Node):
         self.declare_parameter("applied_command_topic", "applied_joint_command")
         self.declare_parameter("command_timeout_sec", 0.25)
         self.declare_parameter("use_fake_transport", False)
+        self.declare_parameter("require_read_only", False)
         self.declare_parameter("torque_off_on_shutdown", True)
 
         config_file = str(self.get_parameter("config_file").value)
         if not config_file:
             raise RuntimeError("config_fileパラメータを指定してください")
         self.config = load_arm_config(config_file)
+        if self.get_parameter("require_read_only").value and not self.config.read_only:
+            raise RuntimeError("教示起動にはread_only=trueが必須です。Torque ONを拒否します")
         use_fake = bool(self.get_parameter("use_fake_transport").value)
         if use_fake:
             transport = FakeTransport([joint.motor_id for joint in self.config.joints])

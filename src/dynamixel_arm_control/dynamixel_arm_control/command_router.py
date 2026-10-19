@@ -5,25 +5,23 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
+from std_msgs.msg import String, Bool
+from time import monotonic
 
 
 class CommandRouter(Node):
-    """MoveIt、Leader、LeRobot、Replay間の指令競合を防止する。"""
+    """軌道実行中だけコントローラ出力を許可する。"""
 
-    SOURCE_MODES = {
-        "commands/leader": "LEADER_FOLLOWER",
-        "commands/lerobot": "LEROBOT",
-        "commands/replay": "REPLAY",
-        "commands/ros2_control": {"MOVEIT_SERVO", "MOVEIT_PLAN"},
-        "commands/calibration": "CALIBRATION",
-    }
+    SOURCE_MODES = {"commands/ros2_control": "TRAJECTORY"}
 
     def __init__(self) -> None:
         super().__init__("command_router")
         self.declare_parameter("output_topic", "hardware/joint_commands")
         self.declare_parameter("state_topic", "joint_states")
         self._mode = "DISABLED"
+        self._enabled_at = -1.0
+        self.create_subscription(Bool, "trajectory_enable", self._on_enable, 1)
+        self.create_timer(0.05, self._watch_gate)
         self._latest_state: JointState | None = None
         self._output = self.create_publisher(
             JointState, str(self.get_parameter("output_topic").value), 10
@@ -41,10 +39,18 @@ class CommandRouter(Node):
             )
             self._source_subscriptions.append(subscription)
 
+    def _on_enable(self, message):
+        self._enabled_at = monotonic() if message.data else -1.0
+
+    def _watch_gate(self):
+        if self._mode == "TRAJECTORY" and monotonic()-self._enabled_at > .3:
+            if self._latest_state is not None:
+                self._output.publish(self._latest_state)
+
     def _on_mode(self, message: String) -> None:
         previous = self._mode
         self._mode = message.data
-        if self._mode == "HOLD" and previous != "HOLD" and self._latest_state is not None:
+        if self._mode in {"HOLD", "FAULT", "DISABLED"} and previous != self._mode and self._latest_state is not None:
             hold = JointState()
             hold.header.stamp = self.get_clock().now().to_msg()
             hold.name = list(self._latest_state.name)
@@ -60,8 +66,14 @@ class CommandRouter(Node):
             accepted = self._mode in allowed
         else:
             accepted = self._mode == allowed
-        if not accepted:
+        if not accepted or monotonic()-self._enabled_at > .3:
             return
+        # グリッパは軌道契約に含めず、未指定軸はドライバで保持する。
+        pairs = [(n,q) for n,q in zip(message.name,message.position) if n.startswith("joint_")]
+        message.name = [n for n,q in pairs]
+        message.position = [q for n,q in pairs]
+        message.velocity = []
+        message.effort = []
         message.header.stamp = self.get_clock().now().to_msg()
         self._output.publish(message)
 

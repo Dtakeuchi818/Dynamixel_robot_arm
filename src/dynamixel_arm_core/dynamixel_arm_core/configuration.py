@@ -91,11 +91,16 @@ def _parse_joint(data: dict[str, Any], index: int) -> JointConfig:
     if direction not in (-1, 1):
         raise ConfigurationError(f"{context}.direction は -1 または 1 にしてください")
     lower, upper = _parse_position_limits(data, context)
-    if lower >= upper:
+    if not math.isfinite(lower) or not math.isfinite(upper) or lower >= upper:
         raise ConfigurationError(f"{context} の関節範囲が逆転しています")
     gear_ratio = float(data.get("gear_ratio", 1.0))
-    if gear_ratio <= 0.0:
+    if not math.isfinite(gear_ratio) or gear_ratio <= 0.0:
         raise ConfigurationError(f"{context}.gear_ratio は正値にしてください")
+    for key,default in (("velocity_limit", None), ("max_command_step", .05),
+                        ("effort_per_ampere", 1.)):
+        value = float(_required(data,key,context) if default is None else data.get(key,default))
+        if not math.isfinite(value) or value <= 0:
+            raise ConfigurationError(f"{context}.{key} は正の有限値にしてください")
     return JointConfig(
         name=str(_required(data, "name", context)),
         motor_id=int(_required(data, "id", context)),
