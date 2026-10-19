@@ -122,9 +122,9 @@
     <inertial><mass value="0.2"/><inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/></inertial>
   </link>
   <joint name="gripper_joint" type="revolute">
-    <parent link="$(arg prefix)tool0"/><child link="$(arg prefix)gripper_link"/>
-    <!-- At zero angle, gripper +X -> link_6 -Z, +Y -> -X, +Z -> +Y. -->
-    <origin xyz="0 -0.01475 0.01690" rpy="${-pi / 2} ${pi / 2} 0"/><axis xyz="0 0 -1"/>
+    <parent link="$(arg prefix)link_6"/><child link="$(arg prefix)gripper_link"/>
+    <!-- At zero angle, link_6 +X -> gripper -Z, +Y -> -X, +Z -> +Y. -->
+    <origin xyz="0 -0.01475 0.01690" rpy="${pi / 2} 0 ${-pi / 2}"/><axis xyz="0 0 -1"/>
     <!-- -30.0..50.0 deg -->
     <limit lower="-0.523598776" upper="0.872664626" velocity="1.0" effort="3.0"/>
   </joint>
