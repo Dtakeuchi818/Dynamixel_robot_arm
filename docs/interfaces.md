@@ -39,11 +39,11 @@
 | パラメータ | 既定値 | 意味 |
 |---|---|---|
 | `config_file` | 必須 | driverと同じ校正・制限YAML |
-| `start_tolerance` | 0.05 | 始点と実測の角度差rad |
+| `start_tolerance` | 0.10 | 始点と実測の角度差rad |
 | `path_tolerance` | 0.15 | 実行中の角度差rad |
-| `goal_tolerance` | 0.03 | 終点の角度差rad |
-| `goal_time_tolerance` | 2.0 | 到達猶予秒 |
-| `state_timeout` | 0.3 | hardware実測の受信鮮度秒 |
+| `goal_tolerance` | 0.10 | 終点の角度差rad |
+| `goal_time_tolerance` | 5.0 | 到達猶予秒 |
+| `state_timeout` | 1.0 | hardware実測の受信鮮度秒 |
 | `acceleration_limit` | 2.0 | 補間加速度上限rad/s²、全軸共通 |
 | `use_simulator` | false | 実機診断の監視を省略。実機ではtrueにしない |
 

@@ -23,9 +23,9 @@ from dynamixel_arm_core.trajectory import Trajectory, JOINTS
 class TrajectoryServer(Node):
     def __init__(self):
         super().__init__('trajectory_server')
-        for name,value in [('config_file',''), ('state_timeout',0.3), ('start_tolerance',0.05),
-                           ('path_tolerance',0.15), ('goal_tolerance',0.03),
-                           ('goal_time_tolerance',2.0), ('acceleration_limit',2.0),
+        for name,value in [('config_file',''), ('state_timeout',1.0), ('start_tolerance',0.10),
+                           ('path_tolerance',0.15), ('goal_tolerance',0.10),
+                           ('goal_time_tolerance',5.0), ('acceleration_limit',2.0),
                            ('use_simulator',False)]:
             self.declare_parameter(name,value)
         for name in ('state_timeout','start_tolerance','path_tolerance','goal_tolerance',

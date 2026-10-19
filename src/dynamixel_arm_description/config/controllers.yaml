@@ -13,11 +13,11 @@
     allow_partial_joints_goal: false
     allow_nonzero_velocity_at_trajectory_end: false
     constraints:
-      goal_time: 2.0
+      goal_time: 5.0
       stopped_velocity_tolerance: 0.05
-      joint_1: {trajectory: 0.15, goal: 0.03}
-      joint_2: {trajectory: 0.15, goal: 0.03}
-      joint_3: {trajectory: 0.15, goal: 0.03}
-      joint_4: {trajectory: 0.15, goal: 0.03}
-      joint_5: {trajectory: 0.15, goal: 0.03}
-      joint_6: {trajectory: 0.15, goal: 0.03}
+      joint_1: {trajectory: 0.15, goal: 0.10}
+      joint_2: {trajectory: 0.15, goal: 0.10}
+      joint_3: {trajectory: 0.15, goal: 0.10}
+      joint_4: {trajectory: 0.15, goal: 0.10}
+      joint_5: {trajectory: 0.15, goal: 0.10}
+      joint_6: {trajectory: 0.15, goal: 0.10}
