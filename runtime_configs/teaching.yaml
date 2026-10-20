@@ -8,7 +8,7 @@ arm:
   bus_watchdog_ms: 0
 bus:
   port: /dev/ttyUSB0
-  baudrate: 3000000
+  baudrate: 2000000
   protocol_version: 2.0
   read_timeout_ms: 20
 joints:
