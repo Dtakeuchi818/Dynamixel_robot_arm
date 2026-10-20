@@ -165,6 +165,28 @@ ros2 run dynamixel_arm_tools teach_repeat record datasets/teach_002.json --topic
 
 ## 6. repeat：検査・確認・移動・再生する
 
+### teach・LeRobot共通の補間ファイル
+
+記録時に`--interpolate --resample-dt 0.02`を追加すると、元のJSONに加えて、同じディレクトリへ`teach_001_interpolated.json`のような補間済みファイルを保存します。既存ファイルは上書きしません。生データを先に保存し、追加ファイルの生成に失敗しても生データは保持します。ここでの生データはマッピング適用後の関節角radです。
+
+```bash
+ros2 run dynamixel_arm_tools teach_repeat record datasets/teach_001.json --topic /leader/joint_states --source-config runtime_configs/leader.yaml --mapping runtime_configs/leader_to_follower.yaml --interpolate --resample-dt 0.02
+```
+
+既存のteachまたはLeRobotの共通軌道JSONからも生成できます。この後処理自体はROS・実機への接続を必要としません。
+
+```bash
+ros2 run dynamixel_arm_tools teach_repeat resample datasets/teach_001.json datasets/teach_001_interpolated.json --resample-dt 0.02
+# ROSなしでは、dynamixel_arm_coreとdynamixel_arm_toolsがimportできるPython環境で実行
+python3 -m dynamixel_arm_tools.teach_repeat resample datasets/teach_001.json datasets/teach_001_interpolated.json --resample-dt 0.02
+```
+
+既存再生と同じ単調3次Hermite曲線を指定周期で評価します。開始・終了姿勢と全長を保持し、周期は1 ms以上、格子点数は100万点までです。終点とグリッパ開閉切替時刻を優先し、1 ms未満の間隔が生じる近傍格子点を除くため、一部の間隔は指定周期と異なります。グリッパ実測角は線形補間、二値目標は直前値保持です。
+
+この処理は補間であり、手ぶれ・予測ノイズを除去する平滑化は行いません。処理条件、元ファイル名とSHA-256を`metadata.processing`へ記録します。保存形式は従来どおり位置と時刻で、再生時には速度を再計算するため、元の補間曲線の厳密な再現は保証しません。生成だけでは実機制約の検査は行わず、以下の`validate / preview / prepare / repeat`へ補間済みファイルを指定して確認します。補間だけで速度・加速度超過が解消するとは限りません。
+
+### 保存した軌道の再生
+
 再生launchを起動した上で、以下を順に実行します。`--config`にはlaunchの`config_file`と同じファイルを指定してください。例は元の20%の速度です。
 
 ```bash
@@ -243,6 +265,31 @@ with TrajectoryClient('/follower') as arm:
 ```
 
 `examples/lerobot_trajectory.py`の`execute_action_chunk()`に、ポリシーの`[N,6]`の角度列を渡す例があります。現在実測を時刻0に置き、最初の予測角までの接続時間を明示します。接続区間も制約検査の対象です。
+
+予測軌道を実行せず保存するには、同ファイルの`save_action_chunk()`を利用できます。入力は逆正規化済みの絶対関節角radの`[N,6]`（2点以上）です。保存時には実測始点を追加せず、モータやROSへ接続しません。一定周期の出力なら次のように呼びます。
+
+```python
+from examples.lerobot_trajectory import save_action_chunk
+
+save_action_chunk(
+    actions_rad,
+    "datasets/policy_001.json",
+    "datasets/policy_001_interpolated.json",
+    sample_period_sec=0.1,
+    resample_dt=0.02,
+    chunk_id=1,
+)
+```
+
+不等間隔なら`times=[0.0, ...]`で各点の時刻（秒）を渡します。先頭0、間隔1 ms以上、全長3600秒以下という共通形式の制約が適用されます。7次元出力のグリッパは6関節角に混ぜず、共通のversion 2 `Trajectory`へ分離して設定し、下記のcore APIへ渡してください。
+
+関節角配列をJSONへ出力済みの場合は、CLIでも保存できます。`--actions-json`指定時は保存のみを行います。
+
+```bash
+python3 examples/lerobot_trajectory.py --actions-json datasets/actions.json --raw-file datasets/policy_001.json --processed-file datasets/policy_001_interpolated.json --sample-period 0.1 --resample-dt 0.02
+```
+
+共通APIは`dynamixel_arm_core.trajectory_processing`の`trajectory_from_actions()`、`resample_trajectory()`、`save_trajectory_pair()`、`resample_file()`です。ROSなしで利用でき、`save_trajectory_pair(..., metadata={"source": "lerobot", "chunk_id": 1})`で生成元も保存できます。保存後はteachと同じ手順で検査・プレビューし、`prepare`で開始姿勢へ移動してから再生します。重複する推論チャンクは単純連結せず、採用区間と時間列を確定してから処理してください。チャンク間の連続実行機能は追加しません。
 
 制御権とheartbeatは実行サーバが管理するため、通常は`acquire_control()`を呼びません。action実行は1件ずつ排他です。重なった要求は拒否します。現版は**chunkを完了してから次を送る停止型**です。先読み連続置換や非同期推論とのシームレスな接続には未対応です。まずteach&repeatと同じ軌道で外部接続を確認し、連続更新の仕様は別途追加します。
 

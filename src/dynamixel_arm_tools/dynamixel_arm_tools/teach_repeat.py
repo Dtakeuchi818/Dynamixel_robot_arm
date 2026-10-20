@@ -7,14 +7,9 @@ import math
 from pathlib import Path
 from time import monotonic
 import yaml
-import rclpy
-from rclpy.node import Node
-from rclpy.qos import QoSProfile, DurabilityPolicy
-from sensor_msgs.msg import JointState
-from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from dynamixel_arm_core import load_arm_config
 from dynamixel_arm_core.trajectory import Trajectory, JOINTS
-from dynamixel_arm_api.trajectory_client import TrajectoryClient
+from dynamixel_arm_core.trajectory_processing import resample_file
 
 
 def read(path):
@@ -22,8 +17,15 @@ def read(path):
 
 
 def record(args):
+    import rclpy
+    from rclpy.node import Node
+    from sensor_msgs.msg import JointState
+
     if Path(args.file).exists():
         raise ValueError('記録先が存在します。新しいファイル名を指定してください')
+    processed = Path(args.file).with_name(Path(args.file).stem + '_interpolated.json')
+    if args.interpolate and processed.exists():
+        raise ValueError('補間済み保存先が存在します。新しいファイル名を指定してください')
     if args.gripper and (not args.source_config or load_arm_config(args.source_config).gripper is None):
         raise ValueError('--gripperにはgripper校正を含む--source-configが必要です')
     mapping = yaml.safe_load(Path(args.mapping).read_text())['joints'] if args.mapping else {}
@@ -99,6 +101,12 @@ def record(args):
     with Path(args.file).open('x') as stream:
         json.dump(raw,stream,indent=2,allow_nan=False)
     print(f'{len(samples)}点、{data.times[-1]:.3f}秒を保存しました')
+    if args.interpolate:
+        try:
+            result = resample_file(args.file, processed, args.resample_dt)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f'生データは{args.file}に保存済みです。補間ファイル生成失敗: {exc}') from exc
+        print(f'補間済み: {processed}（{len(result.times)}点）')
 
 
 def main():
@@ -106,6 +114,8 @@ def main():
     sub = parser.add_subparsers(dest='command',required=True)
     rec = sub.add_parser('record')
     rec.add_argument('file')
+    rec.add_argument('--interpolate', action='store_true', help='終了後に別の補間済みJSONを保存')
+    rec.add_argument('--resample-dt', type=float, default=.02, help='補間周期[秒]、1 ms以上')
     rec.add_argument('--gripper-mode', choices=['keyboard', 'manual'], default='keyboard')
     rec.add_argument('--gripper', action='store_true', help='teaching_statesのグリッパ実測・目標も保存')
     rec.add_argument('--topic',default='/leader/joint_states')
@@ -114,6 +124,10 @@ def main():
     rec.add_argument('--wait-timeout',type=float,default=5.)
     rec.add_argument('--mapping')
     rec.add_argument('--source-config')
+    res = sub.add_parser('resample', help='teach/LeRobot共通JSONから補間済みファイルを生成（ROS不要）')
+    res.add_argument('file')
+    res.add_argument('output')
+    res.add_argument('--resample-dt', type=float, default=.02)
     for command in ('validate','preview','prepare','repeat'):
         p = sub.add_parser(command)
         p.add_argument('file')
@@ -125,12 +139,26 @@ def main():
             p.add_argument('--seconds',type=float,default=5.)
     args = parser.parse_args()
     try:
+        if args.command == 'resample' or (args.command == 'record' and args.interpolate):
+            if not math.isfinite(args.resample_dt) or args.resample_dt < .001:
+                raise ValueError('再サンプル周期は1 ms以上の有限値にしてください')
+        if args.command == 'resample':
+            data = resample_file(args.file, args.output, args.resample_dt)
+            print(f'補間済み: {args.output}（{len(data.times)}点 / {data.times[-1]:.3f}秒）')
+            return
         if args.command == 'record':
             if (not math.isfinite(args.max_gap) or args.max_gap <= 0 or not math.isfinite(args.duration)
                     or args.duration < 0 or not math.isfinite(args.wait_timeout) or args.wait_timeout <= 0):
                 raise ValueError('max-gapとwait-timeoutは正値、durationは0以上の有限値にしてください')
             record(args)
             return
+        import rclpy
+        from rclpy.node import Node
+        from rclpy.qos import QoSProfile, DurabilityPolicy
+        from sensor_msgs.msg import JointState
+        from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+        from dynamixel_arm_api.trajectory_client import TrajectoryClient
+
         data = read(args.file).scaled(args.speed)
         config = load_arm_config(args.config)
         if args.command == 'prepare':
@@ -183,3 +211,7 @@ def main():
             print('再生成功: 実測終点の許容誤差を確認しました')
     except (ValueError,KeyError,RuntimeError,TimeoutError,OSError) as exc:
         parser.exit(1,f'エラー: {exc}\n')
+
+
+if __name__ == '__main__':
+    main()
