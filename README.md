@@ -135,7 +135,7 @@ mkdir -p datasets
 ros2 run dynamixel_arm_tools teach_repeat record datasets/teach_001.json --topic /leader/joint_states --source-config runtime_configs/leader.yaml --mapping runtime_configs/leader_to_follower.yaml
 ```
 
-時間を決めて記録する場合は`--duration 10`を追加します。最初の状態受信から10秒を記録します。初回受信は最大5秒待ち、`--wait-timeout`で変更できます。既存ファイルを上書きしません。記録開始後の受信間隔・送信時刻の間隔が既定0.5秒を超える、時刻逆転、重複、非有限角度、関節不足があればエラーとし保存しません。開始前にpublisherを起動してください。必要な場合だけ`--max-gap 1.0`等で変更します。
+時間を決めて記録する場合は`--duration 10`を追加します。最初の状態受信から10秒を記録します。初回受信は最大5秒待ち、`--wait-timeout`で変更できます。保存先が既に存在する場合は記録開始前に上書きを確認します。`y`・`yes`・`OK`で承認すると、記録が正常に終了した時点で上書きします。Enter・拒否・入力終了では記録をキャンセルし、既存ファイルを保持します。記録開始後の受信間隔・送信時刻の間隔が既定0.5秒を超える、時刻逆転、重複、非有限角度、関節不足があればエラーとし保存しません。開始前にpublisherを起動してください。必要な場合だけ`--max-gap 1.0`等で変更します。
 
 リーダーからフォロワーへの変換は次の式です。`offset`はradです。記録時に変換し、保存後のファイルはフォロワーの関節座標系になります。
 
@@ -167,7 +167,7 @@ ros2 run dynamixel_arm_tools teach_repeat record datasets/teach_002.json --topic
 
 ### teach・LeRobot共通の補間ファイル
 
-記録時に`--interpolate --resample-dt 0.02`を追加すると、元のJSONに加えて、同じディレクトリへ`teach_001_interpolated.json`のような補間済みファイルを保存します。既存ファイルは上書きしません。生データを先に保存し、追加ファイルの生成に失敗しても生データは保持します。ここでの生データはマッピング適用後の関節角radです。
+記録時に`--interpolate --resample-dt 0.02`を追加すると、元のJSONに加えて、同じディレクトリへ`teach_001_interpolated.json`のような補間済みファイルを保存します。記録時は生データと補間済みファイルの既存保存先をまとめて提示し、上書きを確認します。後処理の`resample`コマンドとLeRobot保存例は引き続き上書き禁止です。生データを先に保存し、追加ファイルの生成に失敗しても生データは保持します。ここでの生データはマッピング適用後の関節角radです。
 
 ```bash
 ros2 run dynamixel_arm_tools teach_repeat record datasets/teach_001.json --topic /leader/joint_states --source-config runtime_configs/leader.yaml --mapping runtime_configs/leader_to_follower.yaml --interpolate --resample-dt 0.02

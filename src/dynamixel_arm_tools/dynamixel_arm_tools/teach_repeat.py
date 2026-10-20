@@ -9,23 +9,41 @@ from time import monotonic
 import yaml
 from dynamixel_arm_core import load_arm_config
 from dynamixel_arm_core.trajectory import Trajectory, JOINTS
-from dynamixel_arm_core.trajectory_processing import resample_file
+from dynamixel_arm_core.trajectory_processing import resample_file, save_trajectory
 
 
 def read(path):
     return Trajectory.from_dict(json.loads(Path(path).read_text()))
 
 
+def confirm_record_overwrites(paths):
+    """既存の保存先をまとめて確認。拒否・入力終了では記録を開始しない。"""
+    existing = {Path(path) for path in paths if Path(path).exists()}
+    if not existing:
+        return existing
+    print('次のファイルは既に存在します:')
+    for path in sorted(existing):
+        print(f'  {path}')
+    try:
+        answer = input('上書きして記録しますか？ [y/N]（OKでも承認）: ').strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        answer = ''
+    if answer not in ('y', 'yes', 'ok'):
+        print('記録をキャンセルしました。既存ファイルは変更していません。')
+        return None
+    return existing
+
+
 def record(args):
+    processed = Path(args.file).with_name(Path(args.file).stem + '_interpolated.json')
+    overwrite_paths = confirm_record_overwrites(
+        [Path(args.file)] + ([processed] if args.interpolate else []))
+    if overwrite_paths is None:
+        return
     import rclpy
     from rclpy.node import Node
     from sensor_msgs.msg import JointState
 
-    if Path(args.file).exists():
-        raise ValueError('記録先が存在します。新しいファイル名を指定してください')
-    processed = Path(args.file).with_name(Path(args.file).stem + '_interpolated.json')
-    if args.interpolate and processed.exists():
-        raise ValueError('補間済み保存先が存在します。新しいファイル名を指定してください')
     if args.gripper and (not args.source_config or load_arm_config(args.source_config).gripper is None):
         raise ValueError('--gripperにはgripper校正を含む--source-configが必要です')
     mapping = yaml.safe_load(Path(args.mapping).read_text())['joints'] if args.mapping else {}
@@ -98,12 +116,12 @@ def record(args):
         config = load_arm_config(args.source_config)
         raw['metadata']['gripper_calibration'] = dict(open_rad=config.gripper.open_rad, closed_rad=config.gripper.closed_rad)
         raw['metadata']['gripper_mode'] = args.gripper_mode
-    with Path(args.file).open('x') as stream:
-        json.dump(raw,stream,indent=2,allow_nan=False)
+    save_trajectory(data, args.file, raw['metadata'], overwrite=Path(args.file) in overwrite_paths)
     print(f'{len(samples)}点、{data.times[-1]:.3f}秒を保存しました')
     if args.interpolate:
         try:
-            result = resample_file(args.file, processed, args.resample_dt)
+            result = resample_file(args.file, processed, args.resample_dt,
+                                   overwrite=processed in overwrite_paths)
         except (ValueError, OSError) as exc:
             raise ValueError(f'生データは{args.file}に保存済みです。補間ファイル生成失敗: {exc}') from exc
         print(f'補間済み: {processed}（{len(result.times)}点）')

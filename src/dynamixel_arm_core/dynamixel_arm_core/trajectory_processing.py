@@ -66,16 +66,16 @@ def resample_trajectory(data, dt=0.02):
     return result
 
 
-def save_trajectory(data, path, metadata=None):
-    """上書きせず保存。書込み前にJSONを構築・検査する。"""
+def save_trajectory(data, path, metadata=None, *, overwrite=False):
+    """既定は上書き禁止。書込み前にJSONを構築・検査する。"""
     raw = data.to_dict()
     raw['metadata'] = dict(metadata or {})
     encoded = json.dumps(raw, indent=2, allow_nan=False)
-    with Path(path).open('x') as stream:
+    with Path(path).open('w' if overwrite else 'x') as stream:
         stream.write(encoded)
 
 
-def resample_file(source_path, output_path, dt=0.02):
+def resample_file(source_path, output_path, dt=0.02, *, overwrite=False):
     """元ファイルを変更せず、由来と処理条件を付けたJSONを保存。"""
     content = Path(source_path).read_bytes()
     raw = json.loads(content)
@@ -84,7 +84,7 @@ def resample_file(source_path, output_path, dt=0.02):
     metadata['processing'] = dict(method='monotone_cubic_hermite', resample_dt=dt,
                                   smoothing=None, source_file=str(source_path),
                                   source_sha256=hashlib.sha256(content).hexdigest())
-    save_trajectory(result, output_path, metadata)
+    save_trajectory(result, output_path, metadata, overwrite=overwrite)
     return result
 
 
