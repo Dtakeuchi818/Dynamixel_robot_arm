@@ -1,4 +1,6 @@
 """校正済みread_only設定でリーダーまたはフォロワーを直接教示する。"""
+from dynamixel_arm_driver.position_recorder import default_position_csv_directory
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, Command, PathJoinSubstitution
@@ -11,11 +13,20 @@ def generate_launch_description():
         FindPackageShare("dynamixel_arm_description"), "urdf", "arm.urdf.xacro"]),
         " use_ros2_control:=false"]), value_type=str)
     return LaunchDescription([
+        DeclareLaunchArgument("record_positions", default_value="false"),
+        DeclareLaunchArgument("plot_positions", default_value="true"),
+        DeclareLaunchArgument("position_csv_directory", default_value=default_position_csv_directory()),
+        DeclareLaunchArgument("log_raw_states", default_value="false",
+                              description="受信したPresent Positionの生値を標準出力へ表示する"),
         DeclareLaunchArgument("config_file"),
         DeclareLaunchArgument("namespace", default_value="leader"),
         Node(package="dynamixel_arm_driver", executable="motor_io_node",
              namespace=LaunchConfiguration("namespace"), output="screen",
              parameters=[{"config_file": LaunchConfiguration("config_file"),
+                          "log_raw_states": ParameterValue(LaunchConfiguration("log_raw_states"), value_type=bool),
+                          "record_positions": ParameterValue(LaunchConfiguration("record_positions"), value_type=bool),
+                          "plot_positions": ParameterValue(LaunchConfiguration("plot_positions"), value_type=bool),
+                          "position_csv_directory": ParameterValue(LaunchConfiguration("position_csv_directory"), value_type=str),
                           "require_read_only": True, "state_topic": "joint_states"}]),
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              namespace=LaunchConfiguration("namespace"), parameters=[{"robot_description":description}]),

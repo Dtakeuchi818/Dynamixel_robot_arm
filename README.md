@@ -273,3 +273,90 @@ python3 -m pytest src/dynamixel_arm_core/test src/dynamixel_arm_driver/test src/
 ```
 
 検証内容と制限：[検証手順](docs/simulation.md)。パッケージ・ファイルの責務：[ソースコード解説](docs/source_code_guide/README.md)。
+
+### 送信した角度指令の生値を表示
+
+`motor_io_node` の `log_raw_commands`（既定 `false`）で、送信したGoal Positionの整数値を標準出力へ表示できます。
+フォロワー起動時は `ros2 launch dynamixel_arm_bringup follower.launch.py log_raw_commands:=true` を指定します（必要に応じて `config_file:=...` も指定）。
+実行中は次のコマンドで切り替えられます。
+
+```bash
+ros2 param set /follower/motor_io log_raw_commands true   # ON
+ros2 param set /follower/motor_io log_raw_commands false  # OFF
+```
+
+出力例: `[/follower/motor_io] Goal Position TX (SDK): id=1 raw=2048, id=2 raw=2100`
+
+表示値は速度・関節範囲制限と整数変換を適用した実際の送信データです。起動時・指令途絶時の保持指令も表示します。
+SDK送信成功後の表示であり、モータの受信・到達を保証するものではありません。FakeTransportでは `(FAKE)` と表示し、簡易シミュレータは対象外です。
+ON時は送信ごとに出力するため、確認後はOFFに戻してください。
+
+### 受信した位置の生値を表示
+
+`log_raw_states`（既定 `false`）で、受信したPresent Positionの整数値だけを標準出力へ表示できます。送信表示とは独立して切り替えられます。
+
+```bash
+ros2 param set /follower/motor_io log_raw_states true   # ON
+ros2 param set /follower/motor_io log_raw_states false  # OFF
+```
+
+起動時は `follower.launch.py`、`leader.launch.py`、`teach.launch.py` に `log_raw_states:=true` を指定します。リーダーの場合は上記ノード名を `/leader/motor_io` に変更してください（教示起動では指定したnamespaceに従います）。
+
+出力例: `[/follower/motor_io] present_position_raw RX (SDK): id=1 raw=2048, id=2 raw=2100`
+
+表示値は単位変換前の符号付き位置生値です。
+追加の読出しは行わず、Present Positionの取得成功時に表示します。FakeTransportは `(FAKE)`、簡易シミュレータは対象外です。出力量が多いため、確認後はOFFに戻してください。
+
+### 送信・受信した位置の生値をCSVへ記録
+
+`motor_io_node` の `record_positions`（既定 `false`）をONにすると、Goal Position送信とPresent Position受信を同じCSVへ記録します。標準出力の設定とは独立しています。
+
+```bash
+# 記録OFF中に保存先を指定（既定はリポジトリルート直下の arm_move_logs）
+ros2 param set /follower/motor_io position_csv_directory /tmp/arm_positions
+# 記録開始
+ros2 param set /follower/motor_io record_positions true
+# 記録停止・残りのデータを書き出してファイルを閉じる
+ros2 param set /follower/motor_io record_positions false
+```
+
+ノード停止時（Ctrl+C／SIGTERM）も自動停止してファイルを閉じます。ONにするたびにローカル時刻の `YYYY-MM-DD-HH-MM-SS.csv` と同名のJSONメタデータを作り、開始・終了時に保存先をログへ表示します。同じ秒に記録を再開した場合など、同名ファイルがあるときだけ `_1`、`_2` の連番を付けて上書きを防ぎます。記録中の保存先変更は拒否します。リーダーではノード名を `/leader/motor_io` に変更してください。
+
+起動時から記録する場合は、`follower.launch.py`、`leader.launch.py`、`teach.launch.py` に `record_positions:=true position_csv_directory:=/tmp/arm_positions` を追加します。起動時の現在位置取得や保持指令、指令途絶時の保持指令も対象です。FakeTransportはJSONに `FAKE` と記録し、簡易シミュレータは対象外です。
+
+CSVの列は次のとおりです。1行が1モータ、同じ同期通信内のモータは時刻と連番を共有します。
+
+| 列 | 内容 |
+| --- | --- |
+| `elapsed_ns` | 記録開始から通信完了までの経過時間（ns） |
+| `event` | `tx`：Goal Position送信、`rx`：Present Position受信 |
+| `sequence` | バス起動からの位置通信イベント連番（成功分のみ） |
+| `command_sequence` | TX自身の連番／RX読出し開始時点の最新の成功したTX連番。送信前は空欄 |
+| `motor_id` | Dynamixel ID |
+| `position_raw` | 実際の送信・受信データから得た符号付き位置整数値 |
+| `io_start_ns` / `io_end_ns` | 記録開始から通信処理の開始／完了までの経過時間（ns） |
+
+送受信の時刻は共通の `monotonic_ns()` で取得し、OSの時刻補正の影響を避けます。JSONには開始時のUTC時刻（Unix ns）、単調増加時計の基準値、IDと関節名の対応を保存します。UTCと単調増加時計の基準値は連続して取得した概算の対応です。
+`command_sequence` で受信を直前の指令と対応付けられます。途中から記録を開始すると、記録開始前のTX番号を参照する場合があります。PC側SDK通信の開始・終了時刻であり、モータ内部の測定時刻や受信・到達を保証するものではありません。
+
+CSVは別スレッドで書き込みます。書込み失敗やキュー満杯時は記録を停止し、エラーを表示して `record_positions` を自動で `false` に戻します。モータ制御は継続します。JSONの `complete` と `error` で正常終了を確認できます。強制終了（SIGKILL）や電源断では終了処理・全データ保存は保証されません。
+
+### CSV記録終了時の6軸位置グラフ
+
+`plot_positions` は既定 `true` です。記録をOFFにするかノードを正常終了すると、CSVと同じ保存先へ同名のPNGを生成します（例：`arm_move_logs/2026-10-20-15-30-00.png`）。
+
+```bash
+# PNG生成の設定（記録開始時の値を、その記録に適用）
+ros2 param set /follower/motor_io plot_positions true
+ros2 param set /follower/motor_io record_positions true
+# CSVを閉じ、PNG生成をバックグラウンドで開始
+ros2 param set /follower/motor_io record_positions false
+```
+
+PNGは3行×2列の6軸比較です。横軸は記録開始から通信完了までの時間［秒］、縦軸は校正済み関節角度［deg］です。指令位置はオレンジの階段線、実測位置は青の実線で表示します。指令は次の送信まで保持されるものとして描き、最後の指令線は記録データの最終時刻まで延ばします。送信のない軸は実測線のみ、データのない軸は `No data` と表示します。
+
+JSONへ記録開始時の原点・方向・減速比・1 tickあたりの角度を保存し、描画はその情報とCSVだけを使用します。後から校正ファイルを変更しても描画条件は変わりません。CSVの生値はそのまま保存します。
+
+PNG保存完了または失敗をログに表示します。描画失敗時もCSVは保持し、JSONの `plot_status`（`pending` / `saved` / `failed` / `disabled`）と `plot_error` で確認できます。ノード正常終了時は描画完了まで待ちます。PNGが不要なら、記録開始前に `plot_positions false` を設定してください。起動時は各launchの `plot_positions:=false` でも無効化できます。
+
+描画依存は `python3-matplotlib`（ROSパッケージ依存に追加済み）です。GUI・ディスプレイ接続は不要です。

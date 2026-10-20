@@ -57,3 +57,46 @@ def test_environment_refresh_is_limited_to_once_per_second():
     assert [c.kwargs['refresh_environment'] for c in node.bus.read_snapshot.call_args_list] == [
         True, False, True]
     assert node._publish_state.call_count == 3
+
+
+def test_raw_command_output_can_be_toggled(capsys):
+    settings = {'log_raw_commands': False, 'use_fake_transport': False}
+    node = SimpleNamespace(
+        get_parameter=lambda name: SimpleNamespace(value=settings[name]),
+        get_fully_qualified_name=lambda: '/follower/motor_io',
+    )
+    MotorIoNode._log_raw_commands(node, {1: 2048})
+    assert capsys.readouterr().out == ''
+    settings['log_raw_commands'] = True
+    MotorIoNode._log_raw_commands(node, {1: 2048, 2: -100})
+    assert 'Goal Position TX (SDK): id=1 raw=2048, id=2 raw=-100' in capsys.readouterr().out
+    settings['use_fake_transport'] = True
+    MotorIoNode._log_raw_commands(node, {1: 2048})
+    assert '(FAKE)' in capsys.readouterr().out
+    settings['log_raw_commands'] = False
+    MotorIoNode._log_raw_commands(node, {1: 2048})
+    assert capsys.readouterr().out == ''
+
+
+def test_raw_received_output_can_be_toggled(capsys):
+    settings = {'log_raw_states': False, 'use_fake_transport': False}
+    node = SimpleNamespace(
+        get_parameter=lambda name: SimpleNamespace(value=settings[name]),
+        get_fully_qualified_name=lambda: '/follower/motor_io',
+    )
+    MotorIoNode._log_raw_states(node, 'present_position_raw', {1: 2048})
+    assert capsys.readouterr().out == ''
+    settings['log_raw_states'] = True
+    MotorIoNode._log_raw_states(node, 'present_position_raw', {1: 2048, 2: -100})
+    assert 'present_position_raw RX (SDK): id=1 raw=2048, id=2 raw=-100' in capsys.readouterr().out
+    for register in ('present_current_raw', 'present_velocity_raw', 'present_input_voltage_raw',
+                     'present_temperature_raw', 'hardware_error_raw', 'goal_position_raw',
+                     'torque_enable_actual', 'operating_mode', 'bus_watchdog_raw'):
+        MotorIoNode._log_raw_states(node, register, {1: 12})
+    assert capsys.readouterr().out == ''
+    settings['use_fake_transport'] = True
+    MotorIoNode._log_raw_states(node, 'present_position_raw', {1: -12})
+    assert 'present_position_raw RX (FAKE): id=1 raw=-12' in capsys.readouterr().out
+    settings['log_raw_states'] = False
+    MotorIoNode._log_raw_states(node, 'present_position_raw', {1: 2048})
+    assert capsys.readouterr().out == ''

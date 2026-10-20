@@ -84,6 +84,7 @@ class ShutdownTest(unittest.TestCase):
         with patch.object(motor_io_node.Node, 'destroy_node', return_value=True):
             motor_io_node.MotorIoNode.destroy_node(node)
         node.bus.disconnect.assert_called_once()
+        node._stop_position_recording.assert_called_once()
         node._timer.cancel.assert_called_once()
 
     def test_torque_off_precedes_disconnect(self):
@@ -99,3 +100,4 @@ class ShutdownTest(unittest.TestCase):
         self.assertEqual(node.bus.method_calls[0][0], 'set_torque')
         self.assertEqual(node.bus.method_calls[0].args, (False,))
         self.assertEqual(node.bus.method_calls[1][0], 'disconnect')
+        node._stop_position_recording.assert_called_once()

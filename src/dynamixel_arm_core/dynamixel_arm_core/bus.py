@@ -1,6 +1,7 @@
 """複数Dynamixelを1台のアームとして扱う高水準API。"""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from time import monotonic_ns
 
 from .configuration import ArmConfig
 from .control_table import (
@@ -17,6 +18,7 @@ from .control_table import (
     PRESENT_TEMPERATURE,
     PRESENT_VELOCITY,
     TORQUE_ENABLE,
+    Register,
     pack_little_endian,
     unpack_little_endian,
 )
@@ -29,9 +31,19 @@ from .types import ArmSnapshot, JointState
 class DynamixelBus:
     """状態の同期読出しと位置の同期書込みを提供する。"""
 
-    def __init__(self, config: ArmConfig, transport: Transport) -> None:
+    def __init__(
+        self, config: ArmConfig, transport: Transport, *,
+        on_positions_written: Callable[[dict[int, int]], None] | None = None,
+        on_register_read: Callable[[str, dict[int, int]], None] | None = None,
+        on_position_event: Callable[[str, dict[int, int], int, int, int, int | None], None] | None = None,
+    ) -> None:
         self.config = config
         self.transport = transport
+        self.on_positions_written = on_positions_written
+        self.on_register_read = on_register_read
+        self.on_position_event = on_position_event
+        self._position_sequence = 0
+        self._command_sequence = None
         self._joint_by_id = {joint.motor_id: joint for joint in config.joints}
         self._joint_by_name = {joint.name: joint for joint in config.joints}
         self._converters = {joint.name: JointConverter(joint) for joint in config.joints}
@@ -111,34 +123,51 @@ class DynamixelBus:
         if any(unpack_little_endian(value) != 0 for value in values.values()):
             raise SafetyViolationError("Bus Watchdogエラーを解除できませんでした")
 
+    def _read_register(
+        self, motor_ids: list[int], register: Register, name: str, *, signed: bool = False,
+    ) -> dict[int, bytes]:
+        """実際に取得した値だけを通知し、キャッシュ再利用時は通知しない。"""
+        started = monotonic_ns()
+        command_sequence = self._command_sequence
+        values = self.transport.sync_read(motor_ids, register.address, register.length)
+        finished = monotonic_ns()
+        if register == PRESENT_POSITION:
+            self._notify_position_event("rx", values, started, finished, command_sequence)
+        if self.on_register_read is not None:
+            self.on_register_read(name, {
+                motor_id: unpack_little_endian(value, signed=signed)
+                for motor_id, value in values.items()
+            })
+        return values
+
+    def _notify_position_event(
+        self, event: str, values: dict[int, bytes], started: int, finished: int,
+        command_sequence: int | None,
+    ) -> None:
+        self._position_sequence += 1
+        if self.on_position_event is not None:
+            self.on_position_event(
+                event, {motor_id: unpack_little_endian(value, signed=True)
+                        for motor_id, value in values.items()},
+                started, finished, self._position_sequence, command_sequence,
+            )
+
     def read_snapshot(self, *, refresh_environment: bool = True) -> ArmSnapshot:
         """運動状態と異常は毎回取得し、電圧・温度は必要時だけ更新する。"""
 
         motor_ids = list(self._joint_by_id)
         # Python版Dynamixel SDKのGroupSyncRead#getDataが安定して扱える
         # 1/2/4 byte単位で読む。通信回数よりもモデル間の互換性を優先する。
-        currents = self.transport.sync_read(
-            motor_ids, PRESENT_CURRENT.address, PRESENT_CURRENT.length
-        )
-        velocities = self.transport.sync_read(
-            motor_ids, PRESENT_VELOCITY.address, PRESENT_VELOCITY.length
-        )
-        positions = self.transport.sync_read(
-            motor_ids, PRESENT_POSITION.address, PRESENT_POSITION.length
-        )
+        currents = self._read_register(motor_ids, PRESENT_CURRENT, "present_current_raw", signed=True)
+        velocities = self._read_register(motor_ids, PRESENT_VELOCITY, "present_velocity_raw", signed=True)
+        positions = self._read_register(motor_ids, PRESENT_POSITION, "present_position_raw", signed=True)
         if refresh_environment or self._environment_cache is None:
-            voltages = self.transport.sync_read(
-                motor_ids, PRESENT_INPUT_VOLTAGE.address, PRESENT_INPUT_VOLTAGE.length
-            )
-            temperatures = self.transport.sync_read(
-                motor_ids, PRESENT_TEMPERATURE.address, PRESENT_TEMPERATURE.length
-            )
+            voltages = self._read_register(motor_ids, PRESENT_INPUT_VOLTAGE, "present_input_voltage_raw", signed=False)
+            temperatures = self._read_register(motor_ids, PRESENT_TEMPERATURE, "present_temperature_raw", signed=False)
             # 両方の取得成功後に更新し、通信失敗時は前回値を維持する。
             self._environment_cache = (voltages, temperatures)
         voltages, temperatures = self._environment_cache
-        errors = self.transport.sync_read(
-            motor_ids, HARDWARE_ERROR_STATUS.address, HARDWARE_ERROR_STATUS.length
-        )
+        errors = self._read_register(motor_ids, HARDWARE_ERROR_STATUS, "hardware_error_raw", signed=False)
 
         states: dict[str, JointState] = {}
         for motor_id in motor_ids:
@@ -175,7 +204,9 @@ class DynamixelBus:
         result = {joint.name: {} for joint in self.config.joints}
         for key in (registers if fields is None else fields):
             register = registers[key]
-            values = self.transport.sync_read(list(self._joint_by_id), register.address, register.length)
+            values = self._read_register(
+                list(self._joint_by_id), register, key, signed=key == "goal_position_raw",
+            )
             for motor_id, joint in self._joint_by_id.items():
                 value = unpack_little_endian(values[motor_id], signed=key == "goal_position_raw")
                 result[joint.name][key] = value
@@ -201,5 +232,14 @@ class DynamixelBus:
                 converter.position_rad_to_raw(limited), GOAL_POSITION.length
             )
             applied[name] = limited
+        started = monotonic_ns()
         self.transport.sync_write(raw_values, GOAL_POSITION.address, GOAL_POSITION.length)
+        finished = monotonic_ns()
+        self._command_sequence = self._position_sequence + 1
+        self._notify_position_event("tx", raw_values, started, finished, self._command_sequence)
+        if self.on_positions_written is not None:
+            self.on_positions_written({
+                motor_id: unpack_little_endian(value, signed=True)
+                for motor_id, value in raw_values.items()
+            })
         return applied

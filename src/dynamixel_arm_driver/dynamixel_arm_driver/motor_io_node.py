@@ -11,12 +11,16 @@ import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.signals import SignalHandlerOptions
+from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import JointState as JointStateMsg
 
 from dynamixel_arm_core import DynamixelBus, load_arm_config
 from dynamixel_arm_core.exceptions import DynamixelArmError, SafetyViolationError
+from dynamixel_arm_core.control_table import ENCODER_TICKS_PER_REVOLUTION
 from dynamixel_arm_core.transport import DynamixelSdkTransport, FakeTransport
+from .position_recorder import PositionRecorder, default_position_csv_directory
 
 
 class MotorIoNode(Node):
@@ -33,6 +37,13 @@ class MotorIoNode(Node):
         self.declare_parameter("use_fake_transport", False)
         self.declare_parameter("require_read_only", False)
         self.declare_parameter("torque_off_on_shutdown", True)
+        self.declare_parameter("log_raw_commands", False)
+        self.declare_parameter("log_raw_states", False)
+        self.declare_parameter("record_positions", False)
+        self.declare_parameter("plot_positions", True)
+        self.declare_parameter("position_csv_directory", default_position_csv_directory())
+        self._recorder = None
+        self._plot_recorders = []
 
         config_file = str(self.get_parameter("config_file").value)
         if not config_file:
@@ -49,7 +60,11 @@ class MotorIoNode(Node):
                 self.config.bus.baudrate,
                 self.config.bus.protocol_version,
             )
-        self.bus = DynamixelBus(self.config, transport)
+        self.bus = DynamixelBus(
+            self.config, transport, on_positions_written=self._log_raw_commands,
+            on_register_read=self._log_raw_states,
+            on_position_event=self._record_position_event,
+        )
         self._lock = threading.RLock()
         self._last_command_time = monotonic()
         self._last_applied: dict[str, float] = {}
@@ -82,6 +97,12 @@ class MotorIoNode(Node):
         if rate <= 0.0:
             raise RuntimeError("update_rate_hzは正値にしてください")
         try:
+            if self.get_parameter("record_positions").value:
+                try:
+                    self._start_position_recording(str(self.get_parameter("position_csv_directory").value))
+                except Exception as exc:
+                    self.get_logger().error(f"位置CSV記録を開始できません: {exc}")
+                    self.set_parameters([Parameter("record_positions", value=False)])
             self._connect_safely()
         except BaseException:
             self.destroy_node()
@@ -90,6 +111,105 @@ class MotorIoNode(Node):
         # 制御診断の4項目を250msずつずらし、各項目は1秒周期で更新する。
         self._control_status_timer = self.create_timer(0.25, self._read_control_status)
         self._diagnostic_timer = self.create_timer(1.0, self._publish_diagnostics)
+        self._recording_timer = self.create_timer(0.25, self._check_recording)
+        self.add_on_set_parameters_callback(self._set_recording_parameters)
+
+    def _start_position_recording(self, directory: str, *, plot_positions: bool | None = None) -> None:
+        if plot_positions is None:
+            plot_positions = bool(self.get_parameter("plot_positions").value)
+        self._recorder = PositionRecorder(directory, {
+            "node": self.get_fully_qualified_name(),
+            "config_file": str(self.get_parameter("config_file").value),
+            "transport": "FAKE" if self.get_parameter("use_fake_transport").value else "SDK",
+            "joints": {str(joint.motor_id): joint.name for joint in self.config.joints},
+            "position_calibration": {
+                str(joint.motor_id): {
+                    "zero_position_raw": joint.zero_position_raw,
+                    "direction": joint.direction,
+                    "gear_ratio": joint.gear_ratio,
+                    "ticks_per_revolution": ENCODER_TICKS_PER_REVOLUTION,
+                    "degrees_per_tick": joint.direction * 360.0 / (
+                        ENCODER_TICKS_PER_REVOLUTION * joint.gear_ratio),
+                } for joint in self.config.joints
+            },
+        }, plot_positions=plot_positions)
+        self.get_logger().info(f"位置CSV記録開始: {self._recorder.path.resolve()}")
+
+    def _stop_position_recording(self) -> None:
+        recorder = self._recorder
+        self._recorder = None
+        if recorder is not None:
+            recorder.close(wait_for_plot=False)
+            self._plot_recorders.append(recorder)
+            if recorder.error:
+                self.get_logger().error(f"位置CSV記録エラー: {recorder.error}")
+            self.get_logger().info(f"位置CSV記録終了: {recorder.path.resolve()}")
+
+    def _finish_position_plots(self, *, wait: bool = False) -> None:
+        pending = []
+        for recorder in self._plot_recorders:
+            if wait:
+                recorder.close()
+            if not recorder.finished:
+                pending.append(recorder)
+            elif recorder.plot_error:
+                self.get_logger().error(f"位置PNG保存失敗（CSVは保持）: {recorder.plot_error}")
+            elif recorder.plot_path is not None:
+                self.get_logger().info(f"位置PNG保存完了: {recorder.plot_path.resolve()}")
+        self._plot_recorders = pending
+
+    def _set_recording_parameters(self, parameters) -> SetParametersResult:
+        requested = {parameter.name: parameter for parameter in parameters}
+        if not {"record_positions", "position_csv_directory", "plot_positions"} & requested.keys():
+            return SetParametersResult(successful=True)
+        for name, expected in (("record_positions", Parameter.Type.BOOL),
+                               ("plot_positions", Parameter.Type.BOOL),
+                               ("position_csv_directory", Parameter.Type.STRING)):
+            if name in requested and requested[name].type_ != expected:
+                return SetParametersResult(successful=False, reason=f"{name}: 型が不正です")
+        enabled = requested["record_positions"].value if "record_positions" in requested else bool(
+            self.get_parameter("record_positions").value)
+        directory = requested["position_csv_directory"].value if "position_csv_directory" in requested else str(
+            self.get_parameter("position_csv_directory").value)
+        plot_positions = requested["plot_positions"].value if "plot_positions" in requested else bool(
+            self.get_parameter("plot_positions").value)
+        if not directory.strip():
+            return SetParametersResult(successful=False, reason="保存先を指定してください")
+        with self._lock:
+            if self._recorder is not None and enabled and directory != str(
+                    self.get_parameter("position_csv_directory").value):
+                return SetParametersResult(successful=False, reason="保存先は記録OFF中に変更してください")
+            try:
+                if enabled and self._recorder is None:
+                    self._start_position_recording(directory, plot_positions=plot_positions)
+                elif not enabled:
+                    self._stop_position_recording()
+            except Exception as exc:
+                return SetParametersResult(successful=False, reason=f"CSV開始失敗: {exc}")
+        return SetParametersResult(successful=True)
+
+    def _record_position_event(self, *args) -> None:
+        if self._recorder is not None:
+            self._recorder.record(*args)
+
+    def _check_recording(self) -> None:
+        if self._recorder is not None and self._recorder.error:
+            self.set_parameters([Parameter("record_positions", value=False)])
+        self._finish_position_plots()
+
+    def _log_raw_commands(self, values: dict[int, int]) -> None:
+        """送信成功したGoal Positionの生値を、必要時のみ標準出力へ表示する。"""
+        if self.get_parameter("log_raw_commands").value:
+            label = "FAKE" if self.get_parameter("use_fake_transport").value else "SDK"
+            entries = ", ".join(f"id={motor_id} raw={raw}" for motor_id, raw in values.items())
+            print(f"[{self.get_fully_qualified_name()}] Goal Position TX ({label}): {entries}", flush=True)
+
+    def _log_raw_states(self, register: str, values: dict[int, int]) -> None:
+        """受信したPresent Positionの生値だけを表示する。"""
+        if register == "present_position_raw" and self.get_parameter("log_raw_states").value:
+            label = "FAKE" if self.get_parameter("use_fake_transport").value else "SDK"
+            entries = ", ".join(f"id={motor_id} raw={raw}" for motor_id, raw in values.items())
+            print(f"[{self.get_fully_qualified_name()}] {register} RX ({label}): {entries}", flush=True)
 
     def _connect_safely(self) -> None:
         """現在姿勢を目標値へ設定してからTorqueを有効化し、急動作を防ぐ。"""
@@ -259,7 +379,7 @@ class MotorIoNode(Node):
     def destroy_node(self) -> bool:
         """設定に従ってTorqueを切り、安全にポートを閉じる。"""
 
-        for timer_name in ("_timer", "_control_status_timer", "_diagnostic_timer"):
+        for timer_name in ("_timer", "_control_status_timer", "_diagnostic_timer", "_recording_timer"):
             timer = getattr(self, timer_name, None)
             if timer is not None:
                 timer.cancel()
@@ -273,7 +393,11 @@ class MotorIoNode(Node):
             except DynamixelArmError as exc:
                 self.get_logger().error(f"Torque OFFに失敗しました: {exc}")
             finally:
-                self.bus.disconnect()
+                try:
+                    self.bus.disconnect()
+                finally:
+                    self._stop_position_recording()
+                    self._finish_position_plots(wait=True)
         return super().destroy_node()
 
 
