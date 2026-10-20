@@ -24,10 +24,13 @@ def read(path):
 def record(args):
     if Path(args.file).exists():
         raise ValueError('記録先が存在します。新しいファイル名を指定してください')
+    if args.gripper and (not args.source_config or load_arm_config(args.source_config).gripper is None):
+        raise ValueError('--gripperにはgripper校正を含む--source-configが必要です')
     mapping = yaml.safe_load(Path(args.mapping).read_text())['joints'] if args.mapping else {}
     rclpy.init()
     node = Node('teach_recorder')
     samples = []
+    gripper = args.gripper
     started = None
     last_received = monotonic()
     last_stamp = None
@@ -52,7 +55,13 @@ def record(args):
             if started is None:
                 started = stamp
                 first_received = monotonic()
-            samples.append(dict(time=stamp-started,positions=values))
+            point = dict(time=stamp-started,positions=values)
+            if gripper:
+                position, target = float(source['gripper_joint']), float(source['gripper_target'])
+                if not math.isfinite(position) or target not in (0, 1):
+                    raise ValueError('グリッパ実測角・二値目標が不正です')
+                point.update(gripper_position=position, gripper_target=target)
+            samples.append(point)
             last_received = monotonic()
             last_stamp = stamp
         except (ValueError,KeyError) as exc:
@@ -78,11 +87,15 @@ def record(args):
         rclpy.try_shutdown()
     if failure:
         raise ValueError(failure[0]+'。記録を保存しません')
-    data = Trajectory.from_dict(dict(version=1,units='rad',joint_names=JOINTS,points=samples))
+    data = Trajectory.from_dict(dict(version=2 if gripper else 1,units='rad',joint_names=JOINTS,points=samples))
     raw = data.to_dict()
     raw['metadata'] = dict(source_topic=args.topic,mapping=args.mapping,
                            source_config_sha256=hashlib.sha256(Path(args.source_config).read_bytes()).hexdigest()
                            if args.source_config else None)
+    if gripper:
+        config = load_arm_config(args.source_config)
+        raw['metadata']['gripper_calibration'] = dict(open_rad=config.gripper.open_rad, closed_rad=config.gripper.closed_rad)
+        raw['metadata']['gripper_mode'] = args.gripper_mode
     with Path(args.file).open('x') as stream:
         json.dump(raw,stream,indent=2,allow_nan=False)
     print(f'{len(samples)}点、{data.times[-1]:.3f}秒を保存しました')
@@ -93,6 +106,8 @@ def main():
     sub = parser.add_subparsers(dest='command',required=True)
     rec = sub.add_parser('record')
     rec.add_argument('file')
+    rec.add_argument('--gripper-mode', choices=['keyboard', 'manual'], default='keyboard')
+    rec.add_argument('--gripper', action='store_true', help='teaching_statesのグリッパ実測・目標も保存')
     rec.add_argument('--topic',default='/leader/joint_states')
     rec.add_argument('--duration',type=float,default=0.)
     rec.add_argument('--max-gap',type=float,default=.5)
@@ -149,7 +164,7 @@ def main():
                 state.header.stamp = node.get_clock().now().to_msg()
                 # 保存形式に含まれないグリッパーは表示用にゼロ固定。
                 state.name = list(JOINTS) + ['gripper_joint']
-                state.position = list(data.positions[index]) + [0.]
+                state.position = list(data.positions[index]) + [data.gripper_positions[index] if data.gripper_positions else 0.]
                 state_pub.publish(state)
             node.create_timer(.005,publish_preview)
             # 経路表示の再配信と姿勢再生の時刻は独立させる。

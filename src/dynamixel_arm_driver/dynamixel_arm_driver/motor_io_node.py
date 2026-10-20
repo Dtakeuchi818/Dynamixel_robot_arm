@@ -15,6 +15,9 @@ from rclpy.parameter import Parameter
 from rclpy.signals import SignalHandlerOptions
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import JointState as JointStateMsg
+from std_msgs.msg import Bool, String
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from dynamixel_arm_core.gripper import binary
 
 from dynamixel_arm_core import DynamixelBus, load_arm_config
 from dynamixel_arm_core.exceptions import DynamixelArmError, SafetyViolationError
@@ -29,6 +32,7 @@ class MotorIoNode(Node):
     def __init__(self) -> None:
         super().__init__("motor_io")
         self.declare_parameter("config_file", "")
+        self.declare_parameter("teaching_mode", "off")
         self.declare_parameter("update_rate_hz", 50.0)
         self.declare_parameter("command_topic", "hardware/joint_commands")
         self.declare_parameter("state_topic", "hardware/joint_states")
@@ -51,9 +55,29 @@ class MotorIoNode(Node):
         self.config = load_arm_config(config_file)
         if self.get_parameter("require_read_only").value and not self.config.read_only:
             raise RuntimeError("教示起動にはread_only=trueが必須です。Torque ONを拒否します")
+        self._teaching = str(self.get_parameter('teaching_mode').value)
+        if self._teaching not in ('off', 'manual', 'keyboard'):
+            raise RuntimeError('teaching_modeはoff/manual/keyboardです')
+        if self._teaching == 'keyboard' and (self.config.read_only or self.config.torque_on_activate
+                                             or self.config.gripper is None):
+            raise RuntimeError('keyboard教示にはread_only=false, torque_on_activate=falseとgripper校正が必要です')
+        if self._teaching == 'manual' and not self.config.read_only:
+            raise RuntimeError('manual教示にはread_only=trueが必要です')
+        self._gripper_target = None
+        self._gripper_inhibited = True
+        if self._teaching == 'off' and self.config.gripper is not None and not self.config.read_only:
+            self.create_subscription(String, 'control_mode', self._on_control_mode,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self._teaching_pub = self.create_publisher(JointStateMsg, 'teaching_states', 10)
+        if self._teaching == 'keyboard':
+            self.create_subscription(Bool, 'gripper/closed', self._on_gripper, 10)
         use_fake = bool(self.get_parameter("use_fake_transport").value)
         if use_fake:
             transport = FakeTransport([joint.motor_id for joint in self.config.joints])
+            # Fake機器にも電流上限レジスタを用意する。実機の値は変更しない。
+            from dynamixel_arm_core.control_table import CURRENT_LIMIT, pack_little_endian
+            for joint in self.config.joints:
+                transport.write(joint.motor_id, CURRENT_LIMIT.address, pack_little_endian(2047, 2))
         else:
             transport = DynamixelSdkTransport(
                 self.config.bus.port,
@@ -85,7 +109,7 @@ class MotorIoNode(Node):
         )
         self._diagnostic_pub = self.create_publisher(DiagnosticArray, "diagnostics", 10)
 
-        if not self.config.read_only:
+        if not self.config.read_only and self._teaching == "off":
             self._command_sub = self.create_subscription(
                 JointStateMsg,
                 str(self.get_parameter("command_topic").value),
@@ -223,6 +247,8 @@ class MotorIoNode(Node):
         # Torque OFF → Watchdog解除 → 現在角を目標へ設定、の順を守る。
         self.bus.set_torque(False)
         self.bus.clear_watchdog()
+        if self.config.gripper is not None:
+            self.bus.configure_gripper()
         snapshot = self.bus.read_snapshot()
         self._last_snapshot = snapshot
         for joint in self.config.joints:
@@ -236,11 +262,32 @@ class MotorIoNode(Node):
         self._last_applied = {name: state.position for name, state in snapshot.joints.items()}
         self.bus.write_positions(self._last_applied)
         self.bus.configure_watchdog()
-        if self.config.torque_on_activate:
+        if self._teaching == 'keyboard':
+            self.bus.set_torque(True, names=['gripper_joint'])
+            self._torque_enabled = True
+        elif self.config.torque_on_activate:
             self.bus.set_torque(True)
             self._torque_enabled = True
         else:
             self.get_logger().warning("安全のためTorque OFFで起動しました")
+
+    def _on_control_mode(self, message):
+        with self._lock:
+            self._gripper_inhibited = message.data != 'TRAJECTORY'
+            if message.data in ('FAULT', 'DISABLED') and self._last_snapshot is not None:
+                # 接触中は実測と目標が離れる。ここでは通常のstep制限を通さず
+                # 実測を目標へコピーして、以前の閉指令を継続させない。
+                try:
+                    applied = self.bus.write_positions({'gripper_joint': self._last_snapshot.joints['gripper_joint'].position})
+                    self._last_applied.update(applied)
+                    self._publish_applied(applied)
+                except DynamixelArmError as exc:
+                    self._fault_message = str(exc)
+                    self.get_logger().error(self._fault_message)
+
+    def _on_gripper(self, message):
+        with self._lock:
+            self._gripper_target = int(message.data)
 
     def _on_command(self, message: JointStateMsg) -> None:
         """関節名付き位置指令を検証し、変化量を制限して実機へ送る。"""
@@ -254,6 +301,10 @@ class MotorIoNode(Node):
             return
 
         with self._lock:
+            if self.config.gripper is not None and self._gripper_inhibited:
+                requested.pop('gripper_joint', None)
+                if not requested:
+                    return
             limited: dict[str, float] = {}
             for joint in self.config.joints:
                 if joint.name not in requested:
@@ -290,11 +341,34 @@ class MotorIoNode(Node):
                     self._environment_updated_at = monotonic()
                 self._last_snapshot = snapshot
                 self._publish_state(snapshot)
+                if self._teaching != 'off':
+                    if self.config.gripper is not None:
+                        position = snapshot.joints['gripper_joint'].position
+                        if self._teaching == 'manual':
+                            self._gripper_target = binary(self.config.gripper.normalize(position),
+                                                          self._gripper_target or 0)
+                        if self._gripper_target is not None:
+                            recorded = JointStateMsg()
+                            recorded.header.stamp = self.get_clock().now().to_msg()
+                            recorded.name = list(self.config.joint_names) + ['gripper_target']
+                            recorded.position = [snapshot.joints[n].position for n in self.config.joint_names] + [float(self._gripper_target)]
+                            self._teaching_pub.publish(recorded)
+                        if self._teaching == 'keyboard' and self._gripper_target is not None:
+                            joint = next(j for j in self.config.joints if j.name == 'gripper_joint')
+                            previous = self._last_applied['gripper_joint']
+                            target = self.config.gripper.position(self._gripper_target)
+                            step = min(joint.max_command_step, joint.velocity_limit / float(self.get_parameter('update_rate_hz').value))
+                            applied = self.bus.write_positions({'gripper_joint': min(max(target, previous-step), previous+step)})
+                            self._last_applied.update(applied)
+                            self._publish_applied(applied)
+                    return
                 if self.config.read_only:
                     return
                 timeout = float(self.get_parameter("command_timeout_sec").value)
                 if monotonic() - self._last_command_time > timeout and not self._timed_out:
                     hold = {name: state.position for name, state in snapshot.joints.items()}
+                    if self.config.gripper is not None and 'gripper_joint' in self._last_applied:
+                        hold['gripper_joint'] = self._last_applied['gripper_joint']
                     self._last_applied = self.bus.write_positions(hold)
                     self._timed_out = True
                     self.get_logger().warning("指令が途絶したため現在位置を保持します")

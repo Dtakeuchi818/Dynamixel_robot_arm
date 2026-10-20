@@ -16,8 +16,10 @@
 
 ## command_router.py
 
-唯一の指令入力はcommands/ros2_control。TRAJECTORYモードかつtrajectory_enableが0.3秒以内に有効化されている場合だけ指令を通す。グリッパは除外する。
+指令入力はcommands/ros2_control（アーム6関節）とcommands/gripper（グリッパ）。TRAJECTORYモードかつtrajectory_enableが0.3秒以内に有効化されている場合だけ指令を通す。各入力の担当軸を明示して選別する。正常HOLDではグリッパの最後の目標を保持し、FAULT/DISABLEDでは実測位置へ切り替える。
 
 HOLD/FAULT/DISABLEDへの遷移時は最後に受信した実測位置を保持指令として送る。許可heartbeatが途絶したTRAJECTORY状態でも保持指令へ置き換える。ドライバ・通信そのものが停止していれば保持指令は届かない。
 
 内部topicへの送信者認証はなく、ROSドメインに信頼できるプログラムだけを接続する運用を前提とする。
+
+グリッパ付きactionは末尾に二値の`gripper_target`を含む。trajectory_serverが6軸をJTCへ送り、グリッパは共通の経過時間で直前目標を保持して配信する。末尾の開閉時間を確保し、グリッパ到達誤差は把持成功条件にしない。詳細は[グリッパ手順](../gripper_teaching.md)。

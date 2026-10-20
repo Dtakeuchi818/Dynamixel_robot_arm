@@ -47,6 +47,7 @@ def test_environment_refresh_is_limited_to_once_per_second():
     node.bus = MagicMock()
     node._lock = MagicMock()
     node.config = SimpleNamespace(read_only=True)
+    node._teaching = 'off'
     node._environment_updated_at = None
     with patch('dynamixel_arm_driver.motor_io_node.monotonic', return_value=10.0):
         MotorIoNode._update(node)

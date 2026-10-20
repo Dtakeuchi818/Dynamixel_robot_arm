@@ -12,8 +12,9 @@ from dynamixel_arm_core.exceptions import CommunicationError, SafetyViolationErr
 class ShutdownTest(unittest.TestCase):
     def test_startup_clears_watchdog_before_setting_current_pose(self):
         node = MagicMock(spec=motor_io_node.MotorIoNode)
+        node._teaching = 'off'
         node.bus = MagicMock()
-        node.config = SimpleNamespace(read_only=False, torque_on_activate=True, joints=[
+        node.config = SimpleNamespace(read_only=False, torque_on_activate=True, gripper=None, joints=[
             SimpleNamespace(name='joint_2', lower_limit=-1.0, upper_limit=1.0)
         ])
         node.bus.read_snapshot.return_value = SimpleNamespace(
@@ -31,8 +32,9 @@ class ShutdownTest(unittest.TestCase):
 
     def test_out_of_range_startup_does_not_command_clamped_pose(self):
         node = MagicMock(spec=motor_io_node.MotorIoNode)
+        node._teaching = 'off'
         node.bus = MagicMock()
-        node.config = SimpleNamespace(read_only=False, torque_on_activate=True, joints=[
+        node.config = SimpleNamespace(read_only=False, torque_on_activate=True, gripper=None, joints=[
             SimpleNamespace(name='gripper_joint', lower_limit=-0.5, upper_limit=0.87)
         ])
         node.bus.read_snapshot.return_value = SimpleNamespace(
@@ -45,6 +47,7 @@ class ShutdownTest(unittest.TestCase):
 
     def test_failed_watchdog_clear_never_enables_torque(self):
         node = MagicMock(spec=motor_io_node.MotorIoNode)
+        node._teaching = 'off'
         node.bus = MagicMock()
         node.config = SimpleNamespace(read_only=False, torque_on_activate=True)
         node.bus.clear_watchdog.side_effect = CommunicationError('clear failed')
@@ -74,6 +77,7 @@ class ShutdownTest(unittest.TestCase):
 
     def test_torque_failure_still_disconnects(self):
         node = MagicMock(spec=motor_io_node.MotorIoNode)
+        node._teaching = 'off'
         node.bus = MagicMock()
         node._lock = MagicMock()
         node._timer = MagicMock()
@@ -89,6 +93,7 @@ class ShutdownTest(unittest.TestCase):
 
     def test_torque_off_precedes_disconnect(self):
         node = MagicMock(spec=motor_io_node.MotorIoNode)
+        node._teaching = 'off'
         node.bus = MagicMock()
         node._lock = MagicMock()
         node._timer = MagicMock()

@@ -10,15 +10,20 @@ class Trajectory:
     positions: tuple
     joint_names: tuple = JOINTS
 
+    gripper_positions: tuple = ()
+    gripper_targets: tuple = ()
+
     @classmethod
     def from_dict(cls, data):
-        if data.get("version") != 1 or data.get("units") != "rad":
-            raise ValueError("version=1, units=rad が必要です")
+        if data.get("version") not in (1, 2) or data.get("units") != "rad":
+            raise ValueError("version=1または2, units=rad が必要です")
         if tuple(data.get("joint_names", ())) != JOINTS:
             raise ValueError("joint_namesはjoint_1〜joint_6の順に指定してください")
         points = data["points"]
         result = cls(tuple(float(p["time"]) for p in points),
-                     tuple(tuple(float(q) for q in p["positions"]) for p in points))
+                     tuple(tuple(float(q) for q in p["positions"]) for p in points),
+                     gripper_positions=tuple(float(p["gripper_position"]) for p in points) if data.get("version") == 2 else (),
+                     gripper_targets=tuple(float(p["gripper_target"]) for p in points) if data.get("version") == 2 else ())
         result.check_shape()
         return result
 
@@ -32,14 +37,27 @@ class Trajectory:
         if any(len(q) != 6 or any(not math.isfinite(x) for x in q) for q in self.positions):
             raise ValueError("各点は有限な6関節角度で指定してください")
 
+        if bool(self.gripper_positions) != bool(self.gripper_targets):
+            raise ValueError('グリッパ実測と目標は両方必要です')
+        if self.gripper_targets and (len(self.gripper_targets) != len(self.times)
+                or len(self.gripper_positions) != len(self.times)
+                or any(v not in (0, 1) for v in self.gripper_targets)
+                or any(not math.isfinite(v) for v in self.gripper_positions)):
+            raise ValueError('グリッパは各点の有限な実測角と二値目標が必要です')
+
     def to_dict(self):
-        return dict(version=1, units="rad", joint_names=list(JOINTS),
-                    points=[dict(time=t, positions=list(q)) for t,q in zip(self.times,self.positions)])
+        self.check_shape()
+        points = [dict(time=t, positions=list(q)) for t,q in zip(self.times,self.positions)]
+        if self.gripper_targets:
+            for point, position, target in zip(points, self.gripper_positions, self.gripper_targets):
+                point.update(gripper_position=position, gripper_target=int(target))
+        return dict(version=2 if self.gripper_targets else 1, units="rad",
+                    joint_names=list(JOINTS), points=points)
 
     def scaled(self, speed):
         if not math.isfinite(speed) or speed <= 0:
             raise ValueError("speedは正の有限値にしてください")
-        return Trajectory(tuple(t/speed for t in self.times), self.positions)
+        return Trajectory(tuple(t/speed for t in self.times), self.positions, gripper_positions=self.gripper_positions, gripper_targets=self.gripper_targets)
 
     def velocities(self):
         """反転点で0、同方向区間で小さい傾きを選ぶ。両端は停止。"""
@@ -55,6 +73,12 @@ class Trajectory:
         self.check_shape()
         if not math.isfinite(acceleration_limit) or acceleration_limit <= 0:
             raise ValueError("加速度上限は正の有限値にしてください")
+        if self.gripper_targets:
+            if config.gripper is None:
+                raise ValueError('グリッパ軌道にはconfigのgripper校正が必要です')
+            g = next(j for j in config.joints if j.name == 'gripper_joint')
+            if any(not g.lower_limit <= q <= g.upper_limit for q in self.gripper_positions):
+                raise ValueError('グリッパ実測角が可動域外です')
         limits = {j.name:j for j in config.joints}
         velocity = self.velocities()
         for k in range(len(self.times)-1):

@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 
 from .exceptions import ConfigurationError
+from .gripper import GripperConfig
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,8 @@ class ArmConfig:
     bus_watchdog_ms: int
     bus: BusConfig
     joints: tuple[JointConfig, ...]
+
+    gripper: GripperConfig | None = None
 
     @property
     def joint_names(self) -> tuple[str, ...]:
@@ -140,7 +143,17 @@ def load_arm_config(path: str | Path) -> ArmConfig:
     torque_on_activate = bool(arm.get("torque_on_activate", False))
     if read_only and torque_on_activate:
         raise ConfigurationError("read_onlyアームではTorque ONできません")
+    gripper = None
+    if 'gripper' in raw:
+        g = raw['gripper']
+        gripper = GripperConfig(float(g['open_rad']), float(g['closed_rad']), g.get('goal_current_raw'))
+        joint = next((j for j in joints if j.name == 'gripper_joint'), None)
+        if joint is None or gripper.open_rad == gripper.closed_rad or any(
+                not math.isfinite(q) or not joint.lower_limit <= q <= joint.upper_limit
+                for q in (gripper.open_rad, gripper.closed_rad)):
+            raise ConfigurationError('gripperの開閉位置は可動域内の異なる有限値が必要です')
     return ArmConfig(
+        gripper=gripper,
         name=str(_required(arm, "name", "arm")), role=role,
         read_only=read_only, torque_on_activate=torque_on_activate,
         bus_watchdog_ms=int(arm.get("bus_watchdog_ms", 200)),

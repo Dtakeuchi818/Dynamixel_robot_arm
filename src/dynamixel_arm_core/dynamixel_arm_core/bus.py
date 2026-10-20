@@ -6,6 +6,8 @@ from time import monotonic_ns
 from .configuration import ArmConfig
 from .control_table import (
     BUS_WATCHDOG,
+    CURRENT_LIMIT,
+    GOAL_CURRENT,
     GOAL_POSITION,
     HARDWARE_ERROR_STATUS,
     MODEL_NUMBER,
@@ -84,17 +86,46 @@ class DynamixelBus:
             finally:
                 self._connected = False
 
-    def set_torque(self, enabled: bool) -> None:
-        """全モータのTorqueを同期して切り替える。"""
+    def set_torque(self, enabled: bool, names=None) -> None:
+        """全軸、またはnamesで指定した軸のTorqueを切り替える。"""
 
         if enabled and self.config.read_only:
             raise SafetyViolationError("read_onlyアームではTorque ONを禁止しています")
+        selected = self.config.joints if names is None else [self._joint_by_name[n] for n in names]
         value = b"\x01" if enabled else b"\x00"
         self.transport.sync_write(
-            {joint.motor_id: value for joint in self.config.joints},
+            {joint.motor_id: value for joint in selected},
             TORQUE_ENABLE.address,
             TORQUE_ENABLE.length,
         )
+
+    def configure_gripper(self):
+        """Torque OFF中に電流ベース位置制御を明示設定する。EEPROM電流上限は変更しない。"""
+        if self.config.read_only or self.config.gripper is None:
+            raise SafetyViolationError('書込み可能なグリッパ設定が必要です')
+        current = self.config.gripper.goal_current_raw
+        if current is None:
+            raise SafetyViolationError('グリッパ駆動にはgoal_current_rawの明示設定が必要です')
+        joint = self._joint_by_name['gripper_joint']
+        if not joint.model.startswith(('XM430', 'XM540', 'XH540')):
+            raise SafetyViolationError('電流ベース位置制御はXM430/XM540/XH540用です')
+        motor = joint.motor_id
+        limit = unpack_little_endian(self.transport.read(motor, CURRENT_LIMIT.address, CURRENT_LIMIT.length))
+        if current > limit:
+            raise SafetyViolationError('goal_current_rawが実機Current Limitを超えています')
+        torque = unpack_little_endian(self.transport.read(motor, TORQUE_ENABLE.address, 1))
+        if torque:
+            raise SafetyViolationError('グリッパ設定変更にはTorque OFFが必要です')
+        mode = unpack_little_endian(self.transport.read(motor, OPERATING_MODE.address, 1))
+        if mode != 5:
+            self.transport.write(motor, OPERATING_MODE.address, pack_little_endian(5, 1))
+        mode = unpack_little_endian(self.transport.read(motor, OPERATING_MODE.address, 1))
+        if mode != 5:
+            raise SafetyViolationError('グリッパを電流ベース位置制御へ切替できません')
+        self.transport.write(motor, GOAL_CURRENT.address, pack_little_endian(current, 2))
+        actual = unpack_little_endian(self.transport.read(motor, GOAL_CURRENT.address, 2))
+        if actual != current:
+            raise SafetyViolationError('グリッパGoal Currentを設定できません')
 
     def configure_watchdog(self) -> None:
         """通信停止時に最後の指令を保持し続けないようBus Watchdogを設定する。"""

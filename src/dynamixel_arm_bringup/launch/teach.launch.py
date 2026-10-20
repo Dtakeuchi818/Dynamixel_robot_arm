@@ -13,6 +13,7 @@ def generate_launch_description():
         FindPackageShare("dynamixel_arm_description"), "urdf", "arm.urdf.xacro"]),
         " use_ros2_control:=false"]), value_type=str)
     return LaunchDescription([
+        DeclareLaunchArgument("gripper_mode", default_value="manual", description="manual:全軸トルクOFF / keyboard:グリッパのみON"),
         DeclareLaunchArgument("record_positions", default_value="false"),
         DeclareLaunchArgument("plot_positions", default_value="true"),
         DeclareLaunchArgument("position_csv_directory", default_value=default_position_csv_directory()),
@@ -27,7 +28,7 @@ def generate_launch_description():
                           "record_positions": ParameterValue(LaunchConfiguration("record_positions"), value_type=bool),
                           "plot_positions": ParameterValue(LaunchConfiguration("plot_positions"), value_type=bool),
                           "position_csv_directory": ParameterValue(LaunchConfiguration("position_csv_directory"), value_type=str),
-                          "require_read_only": True, "state_topic": "joint_states"}]),
+                          "teaching_mode": LaunchConfiguration("gripper_mode"), "state_topic": "joint_states"}]),
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              namespace=LaunchConfiguration("namespace"), parameters=[{"robot_description":description}]),
     ])

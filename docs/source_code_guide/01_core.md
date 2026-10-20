@@ -2,7 +2,7 @@
 
 ## trajectory.py
 
-`Trajectory`は時刻tuple、6関節角度tuple、固定関節名を持つ。JSON変換にはversion=1とunits=radを要求する。`check_shape`は2点以上、先頭0秒、1 ms以上の時刻増加・全長3600秒以下、各点6有限値を確認する。
+`Trajectory`は時刻tuple、6関節角度tuple、固定関節名を持つ。JSON変換にはversion=1または2とunits=radを要求する。version 2は各点のグリッパ実測角と二値目標も保持する。`check_shape`は2点以上、先頭0秒、1 ms以上の時刻増加・全長3600秒以下、各点6有限値を確認する。
 
 `velocities()`は隣接点間の傾きを計算する。隣接する傾きの符号が異なるときは速度0、同じときは絶対値が小さい傾きを選ぶ。両端も0。これにより形状を保つ単調な3次Hermite区間を作る。記録のノイズを取り除くフィルタではない。
 
@@ -29,3 +29,5 @@ b = [3(q1-q0) - h(2v0+v1)] / h²
 `DynamixelBus`は1アームの接続、モデル検査、同期状態読出し、位置書込み、Torque、Watchdogをまとめる。`transport/base.py`は通信抽象、`dynamixel_sdk.py`は公式SDKの実装、`fake.py`はメモリ上のレジスタ実装。read_onlyアームへの位置書込みは下層でも禁止する。
 
 `control_table.py`はアドレス、データ長、単位、整数変換。`types.py`はJointState/ArmSnapshotなどのROS非依存型。`exceptions.py`は設定・通信・保護違反の例外を定義する。
+
+`gripper.py`の`GripperConfig`は開閉角と任意のGoal Current設定を持ち、角度の正規化を行う。`binary()`は0.4/0.6のヒステリシスで開閉を二値化する。`set_torque(enabled, names=...)`は指定軸だけを切り替え、`configure_gripper()`はTorque OFF・Current Limit確認後にMode 5とGoal Currentを設定する。[手順](../gripper_teaching.md)を参照。

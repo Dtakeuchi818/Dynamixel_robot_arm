@@ -22,6 +22,7 @@ setup(
         "scan_bus = dynamixel_arm_tools.scan_bus:main",
         "inspect_config = dynamixel_arm_tools.inspect_config:main",
         "check_motor = dynamixel_arm_tools.check_motor:main",
+        "gripper_keyboard = dynamixel_arm_tools.gripper_keyboard:main",
         "teach_repeat = dynamixel_arm_tools.teach_repeat:main",
         "trajectory_visualizer = dynamixel_arm_tools.trajectory_visualizer:main",
     ]},

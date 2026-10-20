@@ -19,3 +19,9 @@
 `ArmStatus.msg`はモード・所有者・ready・faulted・説明文を持つ。AcquireControlはowner、mode、timeout_secからトークンを返す。ReleaseControl/SetControlModeはトークンを要求する。Stopは理由、Recoverは要求者を受ける。公開名とパラメータは[インターフェース](../interfaces.md)を参照。
 
 readyはモード管理上の状態であり、モータがトルクONで実行可能なことを単独で保証しない。実行サーバはhardware状態・診断を別に確認する。
+
+## グリッパ付き教示
+
+`motor_io_node.teaching_mode`はoff/manual/keyboard。manualはread_only必須で全軸Torque OFF、keyboardは書込み可能・全軸の自動Torque ON禁止・グリッパ校正必須でグリッパだけTorque ONにする。keyboardでは通常のhardware指令を購読せず、`gripper/closed`のBool目標を周期処理で速度制限して送る。`teaching_states`に実測関節と二値目標を同時配信する。
+
+通常再生でグリッパ設定がある場合はcontrol_modeも購読し、TRAJECTORY以外の新規グリッパ指令を拒否する。FAULT/DISABLEDでは接触中の閉指令を残さないよう、step制限を通さず実測角を目標へコピーする。正常HOLD・指令途絶では最後の目標を維持する。詳細は[教示手順](../gripper_teaching.md)。

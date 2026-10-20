@@ -1,5 +1,8 @@
 """検査済み軌道だけをJTCへ送り、制御権・観測途絶・診断を監視する。"""
 import math
+from bisect import bisect_right
+from copy import deepcopy
+from sensor_msgs.msg import JointState
 from threading import Lock
 from time import monotonic, sleep
 
@@ -40,6 +43,7 @@ class TrajectoryServer(Node):
         self.arm = ArmClient(namespace=self.get_namespace(), owner='trajectory_executor',
                              state_topic='hardware/joint_states')
         self.busy = Lock()
+        self.gripper_pub = self.create_publisher(JointState, 'commands/gripper', 10)
         self.output_enabled = False
         self.enable_pub = self.create_publisher(Bool,'trajectory_enable',1)
         self.create_timer(.05,lambda:self.enable_pub.publish(Bool(data=self.output_enabled)),
@@ -69,15 +73,21 @@ class TrajectoryServer(Node):
 
     def unpack(self,request):
         trajectory = request.trajectory
-        if tuple(trajectory.joint_names) != JOINTS:
+        with_gripper = tuple(trajectory.joint_names) == JOINTS + ('gripper_target',)
+        if tuple(trajectory.joint_names) != JOINTS and not with_gripper:
             raise ValueError('6関節をjoint_1〜joint_6の順で指定してください')
         if trajectory.header.stamp.sec or trajectory.header.stamp.nanosec:
             raise ValueError('未来・過去の絶対時刻指定には未対応です。stamp=0にしてください')
         if any(p.velocities or p.accelerations or p.effort for p in trajectory.points):
             raise ValueError('外部入力はpositionsとtime_from_startだけを指定してください')
+        if any(len(p.positions) != (7 if with_gripper else 6) for p in trajectory.points):
+            raise ValueError('関節配列の要素数が不正です')
         data = Trajectory(tuple(p.time_from_start.sec+p.time_from_start.nanosec*1e-9
                                 for p in trajectory.points),
-                          tuple(tuple(p.positions) for p in trajectory.points))
+                          tuple(tuple(p.positions[:6]) for p in trajectory.points),
+                          gripper_positions=tuple(self.config.gripper.position(p.positions[6]) for p in trajectory.points)
+                          if with_gripper and self.config.gripper is not None else (),
+                          gripper_targets=tuple(p.positions[6] for p in trajectory.points) if with_gripper else ())
         data.validate(self.config,self.parameter('acceleration_limit'))
         return data
 
@@ -110,7 +120,10 @@ class TrajectoryServer(Node):
             if not self.backend.wait_for_server(timeout_sec=5.):
                 raise RuntimeError('arm_controller actionが見つかりません')
             goal = FJT.Goal()
-            goal.trajectory = handle.request.trajectory
+            goal.trajectory = deepcopy(handle.request.trajectory)
+            goal.trajectory.joint_names = list(JOINTS)
+            for point in goal.trajectory.points:
+                point.positions = list(point.positions[:6])
             velocity = data.velocities()
             for point,v in zip(goal.trajectory.points,velocity):
                 point.velocities = list(v)
@@ -129,9 +142,15 @@ class TrajectoryServer(Node):
                 raise RuntimeError('controllerが軌道を拒否しました')
             self.output_enabled = True
             self.preview.publish(goal.trajectory)
+            started = monotonic()
+            # 終点での開閉も実行する。可動域全体の移動時間を末尾に確保する。
+            settle = 0.
+            if data.gripper_targets:
+                joint = next(j for j in self.config.joints if j.name == 'gripper_joint')
+                settle = abs(self.config.gripper.closed_rad-self.config.gripper.open_rad) / min(joint.velocity_limit, joint.max_command_step*50.) + .2
             pending = backend_handle.get_result_async()
-            end = monotonic()+data.times[-1]+deadline+3.
-            while not pending.done():
+            end = monotonic()+data.times[-1]+deadline+settle+3.
+            while not pending.done() or (data.gripper_targets and monotonic()-started < data.times[-1]+settle):
                 if handle.is_cancel_requested:
                     self.disable_output()
                     self.arm._wait_for_future(backend_handle.cancel_goal_async(),2.)
@@ -139,6 +158,14 @@ class TrajectoryServer(Node):
                     handle.canceled()
                     return result
                 self.check_health()
+                if pending.done() and (pending.result().status != GoalStatus.STATUS_SUCCEEDED or pending.result().result.error_code != 0):
+                    raise RuntimeError(pending.result().result.error_string or '軌道実行失敗')
+                if data.gripper_targets:
+                    index = max(0, min(len(data.times)-1, bisect_right(data.times, monotonic()-started)-1))
+                    command = JointState()
+                    command.name = ['gripper_joint']
+                    command.position = [self.config.gripper.position(data.gripper_targets[index])]
+                    self.gripper_pub.publish(command)
                 if monotonic() > end:
                     raise TimeoutError('軌道実行の応答が時間内に返りません')
                 sleep(.02)
@@ -147,6 +174,8 @@ class TrajectoryServer(Node):
             if wrapped.status != GoalStatus.STATUS_SUCCEEDED or result.error_code != 0:
                 raise RuntimeError(result.error_string or '軌道実行失敗')
             self.check_health()
+            if data.gripper_targets and monotonic()-started < data.times[-1]:
+                raise RuntimeError('アーム軌道が指定時間より早く終了しました')
             measured = self.arm.observation(max_age_sec=self.parameter('state_timeout')).position
             if any(abs(measured[n]-q)>self.parameter('goal_tolerance') for n,q in zip(JOINTS,data.positions[-1])):
                 raise RuntimeError('実測終点が許容誤差を超えています')

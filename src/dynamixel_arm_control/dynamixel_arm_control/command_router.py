@@ -12,7 +12,7 @@ from time import monotonic
 class CommandRouter(Node):
     """軌道実行中だけコントローラ出力を許可する。"""
 
-    SOURCE_MODES = {"commands/ros2_control": "TRAJECTORY"}
+    SOURCE_MODES = {"commands/ros2_control": "TRAJECTORY", "commands/gripper": "TRAJECTORY"}
 
     def __init__(self) -> None:
         super().__init__("command_router")
@@ -45,7 +45,11 @@ class CommandRouter(Node):
     def _watch_gate(self):
         if self._mode == "TRAJECTORY" and monotonic()-self._enabled_at > .3:
             if self._latest_state is not None:
-                self._output.publish(self._latest_state)
+                hold = JointState()
+                hold.name = [n for n in self._latest_state.name if n != 'gripper_joint']
+                positions = dict(zip(self._latest_state.name, self._latest_state.position))
+                hold.position = [positions[n] for n in hold.name]
+                self._output.publish(hold)
 
     def _on_mode(self, message: String) -> None:
         previous = self._mode
@@ -55,6 +59,10 @@ class CommandRouter(Node):
             hold.header.stamp = self.get_clock().now().to_msg()
             hold.name = list(self._latest_state.name)
             hold.position = list(self._latest_state.position)
+            if self._mode == 'HOLD':
+                pairs = [(n, q) for n, q in zip(hold.name, hold.position) if n != 'gripper_joint']
+                hold.name = [n for n, _ in pairs]
+                hold.position = [q for _, q in pairs]
             self._output.publish(hold)
 
     def _on_state(self, message: JointState) -> None:
@@ -68,8 +76,11 @@ class CommandRouter(Node):
             accepted = self._mode == allowed
         if not accepted or monotonic()-self._enabled_at > .3:
             return
-        # グリッパは軌道契約に含めず、未指定軸はドライバで保持する。
-        pairs = [(n,q) for n,q in zip(message.name,message.position) if n.startswith("joint_")]
+        # グリッパ経路とアーム経路の担当軸を明示する。
+        allowed_names = {'gripper_joint'} if source == 'commands/gripper' else {f'joint_{i}' for i in range(1, 7)}
+        pairs = [(n,q) for n,q in zip(message.name,message.position) if n in allowed_names]
+        if not pairs:
+            return
         message.name = [n for n,q in pairs]
         message.position = [q for n,q in pairs]
         message.velocity = []

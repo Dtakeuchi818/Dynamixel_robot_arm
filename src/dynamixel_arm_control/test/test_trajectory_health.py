@@ -66,3 +66,24 @@ def test_external_goal_rejects_velocities_and_absolute_time():
     goal.trajectory.header.stamp.sec=1
     with pytest.raises(ValueError,match='stamp'):
         TrajectoryServer.unpack(server,goal)
+
+
+def test_gripper_transport_is_binary_and_requires_calibration():
+    from dataclasses import replace
+    from dynamixel_arm_core.gripper import GripperConfig
+    server = fake_server()
+    server.config = replace(server.config, gripper=GripperConfig(-.4, .7))
+    goal = FollowJointTrajectory.Goal()
+    goal.trajectory.joint_names = [f'joint_{i}' for i in range(1, 7)] + ['gripper_target']
+    for t, closed in ((0, 0.), (2, 1.)):
+        point = JointTrajectoryPoint(positions=[0.]*6+[closed])
+        point.time_from_start.sec = t
+        goal.trajectory.points.append(point)
+    data = TrajectoryServer.unpack(server, goal)
+    assert data.gripper_targets == (0, 1)
+    goal.trajectory.points[1].positions[6] = .5
+    with pytest.raises(ValueError, match='二値'):
+        TrajectoryServer.unpack(server, goal)
+    goal.trajectory.points[1].positions = [0.]*6
+    with pytest.raises(ValueError, match='要素数'):
+        TrajectoryServer.unpack(server, goal)
