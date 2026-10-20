@@ -21,3 +21,4 @@ arm_move_logs/
 build_trajectory/
 install_trajectory/
 log_trajectory/
+arm_move_logs/
