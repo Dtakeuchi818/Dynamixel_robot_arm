@@ -12,7 +12,7 @@
 
 - `record`：JointStateの時刻・要素・関節名・有限値を確認し、必要ならmappingを適用してversion付きJSONを排他的新規作成する。header相対時刻を使用する。状態途絶や時刻異常時は保存しない。
 - `validate`：保存形式を読み込み、速度倍率を適用し、configと補間極値を検査する。ROSノードも実機接続も不要。
-- `preview`：同じ検査後、表示専用trajectory_previewをTRANSIENT_LOCALで配信する。Ctrl-Cまで継続する。
+- `preview`：同じ検査後、表示専用trajectory_previewをTRANSIENT_LOCALで配信する。さらにpreview/joint_statesへ、経過時刻に対応する保存点の角度を補間せず配信する（点間は直前値を保持、1回再生後は終点保持）。グリッパーは保存形式に含まれないため表示上0固定。follower.launch.pyの専用robot_state_publisherとRVizの青い半透明PreviewRobotで表示する。Ctrl-Cまで継続する。
 - `prepare`：現在実測と保存軌道の先頭点から2点軌道を作る。secondsで移動時間を指定し、共通actionで実行する。
 - `repeat`：同じ検査後に共通actionで1回実行する。原本を書き換えない。
 

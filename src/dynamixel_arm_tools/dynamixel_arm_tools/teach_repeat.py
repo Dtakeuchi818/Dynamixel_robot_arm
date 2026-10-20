@@ -1,5 +1,6 @@
 """実測記録、検査、プレビュー、開始姿勢への移動、再生を行うCLI。"""
 import argparse
+from bisect import bisect_right
 import hashlib
 import json
 import math
@@ -139,8 +140,21 @@ def main():
                 ns = round(t*1e9)
                 point.time_from_start.sec,point.time_from_start.nanosec=divmod(ns,10**9)
                 msg.points.append(point)
+            # 保存点をそのまま使用する。点の間は直前の角度を保持し、補間しない。
+            state_pub = node.create_publisher(JointState,'preview/joint_states',10)
+            started = monotonic()
+            def publish_preview():
+                index = max(0, bisect_right(data.times, monotonic()-started)-1)
+                state = JointState()
+                state.header.stamp = node.get_clock().now().to_msg()
+                # 保存形式に含まれないグリッパーは表示用にゼロ固定。
+                state.name = list(JOINTS) + ['gripper_joint']
+                state.position = list(data.positions[index]) + [0.]
+                state_pub.publish(state)
+            node.create_timer(.005,publish_preview)
+            # 経路表示の再配信と姿勢再生の時刻は独立させる。
             node.create_timer(.5,lambda:pub.publish(msg))
-            print('プレビュー配信中。モータは動きません。Ctrl-Cで終了。',flush=True)
+            print('プレビュー再生中（補間なし・1回再生後は終点を保持）。モータは動きません。Ctrl-Cで終了。',flush=True)
             try:
                 rclpy.spin(node)
             except KeyboardInterrupt:

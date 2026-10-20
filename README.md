@@ -82,7 +82,7 @@ ros2 run dynamixel_arm_tools teach_repeat repeat examples/trajectory.json --conf
 
 `joint_state_broadcaster`と`arm_controller`がactiveであることを確認します。`prepare`は実際に動作して先頭姿勢へ移動します。`repeat`は先頭姿勢との差が0.05 radを超えると実行しません。再生は1回です。連続再生は終点と始点を接続した軌道を明示して作成してください。
 
-プレビューだけを表示するには、別端末で次を実行します。Ctrl-Cで配信終了します。モータへの指令は送信しません。
+プレビューだけを表示するには、`follower.launch.py`を起動した状態で、別端末で次を実行します。現在状態のモデルに加え、青い半透明の`PreviewRobot`が保存軌道の角度を記録時刻に合わせて再生します（補間なし、点間は直前の角度を保持、`--speed`対応）。約5 ms周期で再生位置を確認するため、それより密な保存点は最新点に進みます。1回再生後は終点を保持し、再実行すると先頭から再生します。Ctrl-Cで配信終了します（モデルは最後の姿勢が残る場合があります。RVizの`PreviewRobot`で非表示にできます）。モータへの指令は送信しません。
 
 ```bash
 ros2 run dynamixel_arm_tools teach_repeat preview examples/trajectory.json --config src/dynamixel_arm_bringup/config/follower.example.yaml

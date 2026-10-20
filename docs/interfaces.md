@@ -11,6 +11,7 @@
 | `/follower/arm_status` | `dynamixel_arm_interfaces/msg/ArmStatus` | HOLD / TRAJECTORY / FAULT / DISABLED、所有者 |
 | `/follower/stop` | `dynamixel_arm_interfaces/srv/Stop` | FAULTへ移行 |
 | `/follower/recover` | `dynamixel_arm_interfaces/srv/Recover` | 原因除去後にHOLDへ復帰要求 |
+| `/follower/preview/joint_states` | `sensor_msgs/msg/JointState` | 表示専用。保存角度を時刻に合わせて配信、補間なし。実機指令には接続しない |
 | `/follower/trajectory_preview` | `trajectory_msgs/msg/JointTrajectory` | 表示専用。TRANSIENT_LOCAL |
 | `/follower/trajectory_markers` | `visualization_msgs/msg/MarkerArray` | 現在・指令・予定・実測軌跡 |
 

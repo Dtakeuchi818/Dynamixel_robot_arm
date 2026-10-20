@@ -12,6 +12,13 @@ Visualization Manager:
       Enabled: true
       Description Topic:
         Value: /follower/robot_description
+    - Class: rviz_default_plugins/RobotModel
+      Name: PreviewRobot
+      Enabled: true
+      Alpha: 0.45
+      TF Prefix: preview
+      Description Topic:
+        Value: /follower/preview/robot_description
     - Class: rviz_default_plugins/MarkerArray
       Name: Trajectory
       Enabled: true

@@ -37,7 +37,20 @@ def generate_launch_description() -> LaunchDescription:
         )
     }
 
+    preview_description = ParameterValue(
+        Command(["xacro ", description_file,
+                 " use_ros2_control:=false visual_color:='0.2 0.6 1.0 0.45'"]),
+        value_type=str,
+    )
+
     nodes = [
+        Node(package="robot_state_publisher", executable="robot_state_publisher",
+             name="preview_robot_state_publisher", namespace="follower/preview",
+             parameters=[{"robot_description": preview_description, "frame_prefix": "preview/"}],
+             remappings=[("joint_states", "/follower/preview/joint_states")]),
+        Node(package="tf2_ros", executable="static_transform_publisher",
+             name="preview_base_transform",
+             arguments=["--frame-id", "base_link", "--child-frame-id", "preview/base_link"]),
         Node(package="dynamixel_arm_control", executable="trajectory_server", namespace="follower",
              output="screen", parameters=[{"config_file": config_file,
                  "use_simulator": ParameterValue(use_simulator, value_type=bool)}]),
