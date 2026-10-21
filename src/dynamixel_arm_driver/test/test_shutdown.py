@@ -23,7 +23,7 @@ class ShutdownTest(unittest.TestCase):
         motor_io_node.MotorIoNode._connect_safely(node)
         self.assertEqual(
             [call[0] for call in node.bus.method_calls],
-            ['connect', 'set_torque', 'clear_watchdog', 'read_snapshot',
+            ['connect', 'set_torque', 'clear_watchdog', 'ensure_position_control', 'read_snapshot',
              'write_positions', 'configure_watchdog', 'set_torque'],
         )
         self.assertEqual(node.bus.method_calls[1].args, (False,))

@@ -12,7 +12,7 @@ setup(
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
     ],
-    install_requires=["setuptools", "PyYAML"],
+    install_requires=["setuptools", "PyYAML", "numpy"],
     zip_safe=True,
     maintainer="Dynamixel Arm Maintainer",
     maintainer_email="maintainer@example.com",

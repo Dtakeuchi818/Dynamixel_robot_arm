@@ -15,6 +15,7 @@ def node(mode='keyboard'):
     n._teaching = mode
     if mode == 'manual':
         n.config = replace(n.config, read_only=True)
+    n._torque_enabled = True
     n._gripper_target = 1
     n._environment_updated_at = None
     n._last_applied = {'gripper_joint': .2}

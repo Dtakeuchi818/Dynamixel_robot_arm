@@ -67,3 +67,7 @@ Operating Mode・Goal Positionの順に取得する。各項目の更新周期�
 `Trajectory(times, positions)`はROS非依存データ型。`to_dict()` / `from_dict()`でversion=1、units=radのJSON互換形式へ変換する。`scaled(speed)`は時間だけ変更する。`validate(config, acceleration_limit)`はJTCへ送る3次曲線の極値を検査する。
 
 JSONの`metadata`は任意。記録CLIはsource_topic、mappingファイル名、指定したsource_configのSHA-256を付ける。これは来歴情報であり、再生先の校正一致を自動保証するものではない。
+
+## 直接教示の自重補償
+
+`motor_io_node`は`gravity_compensation/enable`（`std_srvs/srv/SetBool`）を提供します。`data: true`でON、`false`で全軸Torque OFFと元の制御モード復元を行います。専用設定を読み込んだ教示ノードでのみ使用できます。デフォルトはOFFです。[設定と操作方法](gravity_compensation.md)を参照してください。

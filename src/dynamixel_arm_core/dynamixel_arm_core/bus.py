@@ -1,5 +1,6 @@
 """複数Dynamixelを1台のアームとして扱う高水準API。"""
 
+import math
 from collections.abc import Callable, Mapping
 from time import monotonic_ns
 
@@ -98,6 +99,74 @@ class DynamixelBus:
             TORQUE_ENABLE.address,
             TORQUE_ENABLE.length,
         )
+
+    def verify_torque(self, enabled: bool, names=None) -> None:
+        """同期書込みには応答がないため、通電状態を個別に読み戻す。"""
+        selected = self.config.joints if names is None else [self._joint_by_name[n] for n in names]
+        for joint in selected:
+            actual = unpack_little_endian(self.transport.read(joint.motor_id, TORQUE_ENABLE.address, 1))
+            if actual != int(enabled):
+                raise SafetyViolationError(f'{joint.name}: Torque Enableが要求状態と一致しません')
+
+    def configure_gravity_compensation(self, settings) -> None:
+        """Torque OFFでのみ電流制御へ切替。元モードは終了時に復元する。"""
+        if self.config.read_only:
+            raise SafetyViolationError('自重補償にはread_only=falseが必要です')
+        self._gravity_modes = getattr(self, '_gravity_modes', {})
+        self._gravity_limits = {}
+        for name, cfg in settings.items():
+            joint = self._joint_by_name[name]
+            if not joint.model.startswith(('XM430', 'XM540', 'XH540')):
+                raise SafetyViolationError(f'{name}: 未対応の電流制御モデルです')
+            motor = joint.motor_id
+            if unpack_little_endian(self.transport.read(motor, TORQUE_ENABLE.address, 1)):
+                raise SafetyViolationError('電流制御切替にはTorque OFFが必要です')
+            limit = unpack_little_endian(self.transport.read(motor, CURRENT_LIMIT.address, 2))
+            current = float(cfg['max_current_a'])
+            if not math.isfinite(current) or not 0 < current <= min(limit, 32767) * PRESENT_CURRENT_UNIT_AMPERE:
+                raise SafetyViolationError(f'{name}: 補償電流上限が実機Current Limitを超えています')
+            self._gravity_modes.setdefault(motor, self.transport.read(motor, OPERATING_MODE.address, 1))
+            if self.transport.read(motor, OPERATING_MODE.address, 1) != b'\x00':
+                self.transport.write(motor, OPERATING_MODE.address, b'\x00')
+            if self.transport.read(motor, OPERATING_MODE.address, 1) != b'\x00':
+                raise SafetyViolationError(f'{name}: 電流制御へ切替できません')
+            self.transport.write(motor, GOAL_CURRENT.address, b'\x00\x00')
+            if self.transport.read(motor, GOAL_CURRENT.address, 2) != b'\x00\x00':
+                raise SafetyViolationError(f'{name}: 電流を初期化できません')
+            self._gravity_limits[name] = current
+
+    def restore_gravity_modes(self) -> None:
+        """全軸Torque OFFの後に呼ぶ。途中で失敗した軸は次回再試行できる。"""
+        for motor, mode in list(getattr(self, '_gravity_modes', {}).items()):
+            if self.transport.read(motor, TORQUE_ENABLE.address, 1) != b'\x00':
+                raise SafetyViolationError('モード復元にはTorque OFFが必要です')
+            self.transport.write(motor, GOAL_CURRENT.address, b'\x00\x00')
+            if self.transport.read(motor, OPERATING_MODE.address, 1) != mode:
+                self.transport.write(motor, OPERATING_MODE.address, mode)
+            if self.transport.read(motor, OPERATING_MODE.address, 1) != mode:
+                raise SafetyViolationError('元の制御モードを復元できません')
+            del self._gravity_modes[motor]
+        self._gravity_limits = {}
+
+    def ensure_position_control(self) -> None:
+        """前回の異常終了等で電流モードが残っていたら位置制御起動を拒否する。"""
+        for joint in self.config.joints:
+            mode = unpack_little_endian(self.transport.read(joint.motor_id, OPERATING_MODE.address, 1))
+            allowed = (3, 5) if joint.name == 'gripper_joint' and self.config.gripper else (3,)
+            if mode not in allowed:
+                raise SafetyViolationError(f'{joint.name}: Operating Mode={mode}です。Torque OFFで位置制御(3)へ戻してください')
+
+    def write_gravity_currents(self, currents) -> None:
+        limits = getattr(self, '_gravity_limits', {})
+        if self.config.read_only or not limits or set(currents) != set(limits):
+            raise SafetyViolationError('設定済みの補償対象全軸への電流指令が必要です')
+        values = {}
+        for name, current in currents.items():
+            if not math.isfinite(current) or abs(current) > limits[name]:
+                raise SafetyViolationError(f'{name}: 補償電流が上限外です')
+            raw = math.trunc(current / PRESENT_CURRENT_UNIT_AMPERE)
+            values[self._joint_by_name[name].motor_id] = pack_little_endian(raw, 2)
+        self.transport.sync_write(values, GOAL_CURRENT.address, 2)
 
     def configure_gripper(self):
         """Torque OFF中に電流ベース位置制御を明示設定する。EEPROM電流上限は変更しない。"""

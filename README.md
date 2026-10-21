@@ -411,3 +411,7 @@ PNG保存完了または失敗をログに表示します。描画失敗時もCS
 ## グリッパを含む把持・移動
 
 [グリッパ付き直接教示・再生](docs/gripper_teaching.md)に、キーボード／手動の切替、軸別トルク、電流制限、version 2の記録形式、開閉API、再生手順をまとめています。画像付き収録と7次元の学習・推論は[LeRobot側の手順](../LeRobot_VLA/docs/gripper_learning.md)を参照してください。
+
+### 直接教示の自重補償（デフォルトOFF）
+
+質量・重心を使う電流制御によって、直接教示中の重さを軽減できます。校正済みURDFと専用設定を用意し、`gravity_compensation:=true`または`/leader/gravity_compensation/enable`サービスでONにします。OFFでは全軸Torque OFFになります。準備・設定例・切替方法・異常時の扱いは[自重補償ガイド](docs/gravity_compensation.md)を参照してください。既存の教示起動はデフォルトで補償OFFのままです。

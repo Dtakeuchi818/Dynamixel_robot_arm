@@ -1,4 +1,4 @@
-"""校正済みread_only設定でリーダーまたはフォロワーを直接教示する。"""
+"""直接教示。自重補償は明示指定時のみ使用する。"""
 from dynamixel_arm_driver.position_recorder import default_position_csv_directory
 
 from launch import LaunchDescription
@@ -13,7 +13,9 @@ def generate_launch_description():
         FindPackageShare("dynamixel_arm_description"), "urdf", "arm.urdf.xacro"]),
         " use_ros2_control:=false"]), value_type=str)
     return LaunchDescription([
-        DeclareLaunchArgument("gripper_mode", default_value="manual", description="manual:全軸トルクOFF / keyboard:グリッパのみON"),
+        DeclareLaunchArgument("gripper_mode", default_value="manual", description="補償OFF時 manual:全軸トルクOFF / keyboard:グリッパのみON"),
+        DeclareLaunchArgument("gravity_compensation", default_value="false", description="自重補償を起動時にON"),
+        DeclareLaunchArgument("gravity_config_file", default_value="", description="校正済みURDFと補償電流設定のYAML"),
         DeclareLaunchArgument("record_positions", default_value="false"),
         DeclareLaunchArgument("plot_positions", default_value="true"),
         DeclareLaunchArgument("position_csv_directory", default_value=default_position_csv_directory()),
@@ -24,6 +26,8 @@ def generate_launch_description():
         Node(package="dynamixel_arm_driver", executable="motor_io_node",
              namespace=LaunchConfiguration("namespace"), output="screen",
              parameters=[{"config_file": LaunchConfiguration("config_file"),
+                          "gravity_compensation": ParameterValue(LaunchConfiguration("gravity_compensation"), value_type=bool),
+                          "gravity_config_file": LaunchConfiguration("gravity_config_file"),
                           "log_raw_states": ParameterValue(LaunchConfiguration("log_raw_states"), value_type=bool),
                           "record_positions": ParameterValue(LaunchConfiguration("record_positions"), value_type=bool),
                           "plot_positions": ParameterValue(LaunchConfiguration("plot_positions"), value_type=bool),

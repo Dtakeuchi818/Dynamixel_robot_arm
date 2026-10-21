@@ -16,6 +16,8 @@ from rclpy.signals import SignalHandlerOptions
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import JointState as JointStateMsg
 from std_msgs.msg import Bool, String
+from std_srvs.srv import SetBool
+from dynamixel_arm_core.gravity import GravityController
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from dynamixel_arm_core.gripper import binary
 
@@ -33,6 +35,8 @@ class MotorIoNode(Node):
         super().__init__("motor_io")
         self.declare_parameter("config_file", "")
         self.declare_parameter("teaching_mode", "off")
+        self.declare_parameter("gravity_compensation", False)
+        self.declare_parameter("gravity_config_file", "")
         self.declare_parameter("update_rate_hz", 50.0)
         self.declare_parameter("command_topic", "hardware/joint_commands")
         self.declare_parameter("state_topic", "hardware/joint_states")
@@ -61,7 +65,19 @@ class MotorIoNode(Node):
         if self._teaching == 'keyboard' and (self.config.read_only or self.config.torque_on_activate
                                              or self.config.gripper is None):
             raise RuntimeError('keyboard教示にはread_only=false, torque_on_activate=falseとgripper校正が必要です')
-        if self._teaching == 'manual' and not self.config.read_only:
+        self._gravity = None
+        self._gravity_enabled = False
+        self._gravity_faulted = False
+        gravity_file = str(self.get_parameter('gravity_config_file').value)
+        gravity_requested = bool(self.get_parameter('gravity_compensation').value)
+        if gravity_file:
+            if (self._teaching == 'off' or self.config.read_only or self.config.torque_on_activate
+                    or not 20 <= self.config.bus_watchdog_ms <= 200):
+                raise RuntimeError('自重補償には教示モード、read_only=false、torque_on_activate=false、bus_watchdog_ms=20..200が必要です')
+            self._gravity = GravityController(gravity_file, self.config)
+        if gravity_requested and self._gravity is None:
+            raise RuntimeError('自重補償ONにはgravity_config_fileが必要です')
+        if self._teaching == 'manual' and not self.config.read_only and self._gravity is None:
             raise RuntimeError('manual教示にはread_only=trueが必要です')
         self._gripper_target = None
         self._gripper_inhibited = True
@@ -75,9 +91,11 @@ class MotorIoNode(Node):
         if use_fake:
             transport = FakeTransport([joint.motor_id for joint in self.config.joints])
             # Fake機器にも電流上限レジスタを用意する。実機の値は変更しない。
-            from dynamixel_arm_core.control_table import CURRENT_LIMIT, pack_little_endian
+            from dynamixel_arm_core.control_table import CURRENT_LIMIT, OPERATING_MODE, PRESENT_POSITION, pack_little_endian
             for joint in self.config.joints:
                 transport.write(joint.motor_id, CURRENT_LIMIT.address, pack_little_endian(2047, 2))
+                transport.write(joint.motor_id, OPERATING_MODE.address, b'\x03')
+                transport.write(joint.motor_id, PRESENT_POSITION.address, pack_little_endian(joint.zero_position_raw, 4))
         else:
             transport = DynamixelSdkTransport(
                 self.config.bus.port,
@@ -118,8 +136,8 @@ class MotorIoNode(Node):
             )
 
         rate = float(self.get_parameter("update_rate_hz").value)
-        if rate <= 0.0:
-            raise RuntimeError("update_rate_hzは正値にしてください")
+        if not math.isfinite(rate) or rate <= 0.0 or (self._gravity is not None and rate < 20):
+            raise RuntimeError("update_rate_hzは正の有限値（自重補償時は20Hz以上）にしてください")
         try:
             if self.get_parameter("record_positions").value:
                 try:
@@ -128,9 +146,12 @@ class MotorIoNode(Node):
                     self.get_logger().error(f"位置CSV記録を開始できません: {exc}")
                     self.set_parameters([Parameter("record_positions", value=False)])
             self._connect_safely()
+            if gravity_requested:
+                self._enable_gravity()
         except BaseException:
             self.destroy_node()
             raise
+        self.create_service(SetBool, 'gravity_compensation/enable', self._set_gravity)
         self._timer = self.create_timer(1.0 / rate, self._update)
         # 制御診断の4項目を250msずつずらし、各項目は1秒周期で更新する。
         self._control_status_timer = self.create_timer(0.25, self._read_control_status)
@@ -184,6 +205,8 @@ class MotorIoNode(Node):
 
     def _set_recording_parameters(self, parameters) -> SetParametersResult:
         requested = {parameter.name: parameter for parameter in parameters}
+        if {'gravity_compensation', 'gravity_config_file'} & requested.keys():
+            return SetParametersResult(successful=False, reason='自重補償の切替にはgravity_compensation/enableサービスを使ってください')
         if not {"record_positions", "position_csv_directory", "plot_positions"} & requested.keys():
             return SetParametersResult(successful=True)
         for name, expected in (("record_positions", Parameter.Type.BOOL),
@@ -246,7 +269,11 @@ class MotorIoNode(Node):
         # Watchdog=-1ではGoal Positionが書込み禁止。古い目標を再開しないよう
         # Torque OFF → Watchdog解除 → 現在角を目標へ設定、の順を守る。
         self.bus.set_torque(False)
+        if getattr(self, '_gravity', None) is not None:
+            self.bus.verify_torque(False)
         self.bus.clear_watchdog()
+        if self._teaching == 'off' or self._teaching == 'keyboard':
+            self.bus.ensure_position_control()
         if self.config.gripper is not None:
             self.bus.configure_gripper()
         snapshot = self.bus.read_snapshot()
@@ -270,6 +297,79 @@ class MotorIoNode(Node):
             self._torque_enabled = True
         else:
             self.get_logger().warning("安全のためTorque OFFで起動しました")
+
+    def _enable_gravity(self):
+        if self._gravity is None:
+            raise SafetyViolationError('gravity_config_fileが未設定です')
+        if self._gravity_faulted:
+            raise SafetyViolationError('補償異常を検出しました。原因を解消してノードを再起動してください')
+        if self._gravity_enabled:
+            return
+        try:
+            self.bus.set_torque(False)
+            self.bus.verify_torque(False)
+            self._torque_enabled = False
+            self.bus.clear_watchdog()
+            self.bus.configure_gravity_compensation(self._gravity.settings)
+            self._gravity.reset()
+            snapshot = self.bus.read_snapshot()
+            # ここでは状態の検証だけを行い、電流はゼロのままTorque ONする。
+            self._gravity.currents(snapshot, .001)
+            if self._teaching == 'keyboard':
+                self.bus.configure_gripper()
+                applied = self.bus.write_positions({'gripper_joint': snapshot.joints['gripper_joint'].position})
+                self._last_applied.update(applied)
+            self.bus.configure_watchdog()
+            names = list(self._gravity.settings)
+            if self._teaching == 'keyboard':
+                names.append('gripper_joint')
+            self.bus.set_torque(True, names=names)
+            self.bus.verify_torque(True, names=names)
+            self._gravity_updated_at = monotonic()
+            self._gravity_enabled = True
+            self._torque_enabled = True
+            self.get_logger().info('自重補償 ON（電流を徐々に増加）')
+        except Exception:
+            self._gravity_faulted = True
+            self._disable_gravity()
+            raise
+
+    def _disable_gravity(self):
+        # OFFは即時にトルクを切る。グリッパも停止し、以前の目標を破棄する。
+        self._gravity_enabled = False
+        self._torque_enabled = False
+        self._gripper_target = None
+        try:
+            self.bus.set_torque(False)
+            self.bus.verify_torque(False)
+            self.bus.clear_watchdog()
+            self.bus.restore_gravity_modes()
+        except Exception:
+            # 停止失敗時は以後の定期通信も止めてWatchdogを失効させる。
+            self._gravity_faulted = True
+            raise
+        if self._gravity is not None:
+            self._gravity.reset()
+        self.get_logger().info('自重補償 OFF・全軸Torque OFF')
+
+    def _set_gravity(self, request, response):
+        with self._lock:
+            try:
+                if self._gravity is None:
+                    raise SafetyViolationError('gravity_config_fileを指定して教示ノードを起動してください')
+                if request.data:
+                    self._enable_gravity()
+                else:
+                    self._disable_gravity()
+                response.success = True
+                response.message = '自重補償 ON' if self._gravity_enabled else '自重補償 OFF・全軸Torque OFF'
+            except Exception as exc:
+                response.success = False
+                response.message = str(exc)
+                if self._gravity_faulted:
+                    self._fault_message = str(exc)
+                    self.get_logger().error(self._fault_message)
+        return response
 
     def _on_control_mode(self, message):
         with self._lock:
@@ -333,6 +433,8 @@ class MotorIoNode(Node):
         """状態を周期取得し、指令途絶時は最後の位置を保持する。"""
 
         with self._lock:
+            if getattr(self, '_gravity_faulted', False):
+                return
             try:
                 refresh_environment = (self._environment_updated_at is None or
                                        monotonic() - self._environment_updated_at >= 1.0)
@@ -341,6 +443,12 @@ class MotorIoNode(Node):
                     self._environment_updated_at = monotonic()
                 self._last_snapshot = snapshot
                 self._publish_state(snapshot)
+                if getattr(self, '_gravity_enabled', False):
+                    now = monotonic()
+                    currents = self._gravity.currents(snapshot, now - self._gravity_updated_at)
+                    self.bus.write_gravity_currents(currents)
+                    self._gravity.previous = currents
+                    self._gravity_updated_at = now
                 if self._teaching != 'off':
                     if self.config.gripper is not None:
                         position = snapshot.joints['gripper_joint'].position
@@ -353,7 +461,7 @@ class MotorIoNode(Node):
                             recorded.name = list(self.config.joint_names) + ['gripper_target']
                             recorded.position = [snapshot.joints[n].position for n in self.config.joint_names] + [float(self._gripper_target)]
                             self._teaching_pub.publish(recorded)
-                        if self._teaching == 'keyboard' and self._gripper_target is not None:
+                        if self._teaching == 'keyboard' and self._gripper_target is not None and self._torque_enabled:
                             joint = next(j for j in self.config.joints if j.name == 'gripper_joint')
                             previous = self._last_applied['gripper_joint']
                             target = self.config.gripper.position(self._gripper_target)
@@ -372,9 +480,15 @@ class MotorIoNode(Node):
                     self._last_applied = self.bus.write_positions(hold)
                     self._timed_out = True
                     self.get_logger().warning("指令が途絶したため現在位置を保持します")
-            except DynamixelArmError as exc:
+            except (DynamixelArmError, ValueError, KeyError, ArithmeticError) as exc:
                 self._fault_message = str(exc)
                 self.get_logger().error(self._fault_message)
+                if getattr(self, '_gravity_enabled', False):
+                    self._gravity_faulted = True
+                    try:
+                        self._disable_gravity()
+                    except DynamixelArmError as stop_exc:
+                        self.get_logger().error(f'補償停止失敗（Watchdogで停止）: {stop_exc}')
 
     def _publish_state(self, snapshot) -> None:
         message = JointStateMsg()
@@ -399,6 +513,8 @@ class MotorIoNode(Node):
         fields = ("bus_watchdog_raw", "torque_enable_actual",
                   "operating_mode", "goal_position_raw")
         field = fields[self._control_status_index]
+        if getattr(self, '_gravity_faulted', False):
+            return
         try:
             with self._lock:
                 values = self.bus.read_control_status(fields=(field,))
@@ -419,6 +535,8 @@ class MotorIoNode(Node):
         status.level = DiagnosticStatus.ERROR if self._fault_message else DiagnosticStatus.OK
         status.message = self._fault_message or "正常"
         status.values = [
+            KeyValue(key="gravity_compensation", value=str(getattr(self, '_gravity_enabled', False))),
+            KeyValue(key="gravity_faulted", value=str(getattr(self, '_gravity_faulted', False))),
             KeyValue(key="role", value=self.config.role),
             KeyValue(key="read_only", value=str(self.config.read_only)),
             KeyValue(key="torque_enabled", value=str(self._torque_enabled)),
@@ -460,7 +578,9 @@ class MotorIoNode(Node):
         with self._lock:
             try:
                 if self.bus.connected:
-                    if bool(self.get_parameter("torque_off_on_shutdown").value):
+                    if getattr(self, '_gravity', None) is not None:
+                        self._disable_gravity()
+                    elif bool(self.get_parameter("torque_off_on_shutdown").value):
                         self.bus.set_torque(False)
                         self._torque_enabled = False
                         self.get_logger().info("終了処理: Torque OFF")
