@@ -4,7 +4,7 @@ arm:
   role: follower
   read_only: false
   # 現在角を目標値へコピーした後にTorque ONする。
-  torque_on_activate: false
+  torque_on_activate: true
   bus_watchdog_ms: 200
 bus:
   port: /dev/ttyUSB0
