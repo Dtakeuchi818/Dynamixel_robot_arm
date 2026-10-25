@@ -15,7 +15,7 @@
   <xacro:property name="base_width" value="0.12"/>
   <xacro:property name="base_depth" value="0.12"/>
   <xacro:property name="base_height" value="0.0545"/>
-  <xacro:property name="base_mass" value="1.0"/>
+  <xacro:property name="base_mass" value="0.234"/>
   <xacro:property name="link_1_length" value="0.05025"/>
   <xacro:property name="link_2_length" value="0.13950"/>
   <xacro:property name="link_3_length" value="0.08100"/>
@@ -24,7 +24,7 @@
   <xacro:property name="link_6_length" value="0.070"/>
 
   <!-- Visual meshes use link-local coordinates in mm; URDF uses m. -->
-  <xacro:macro name="simple_link" params="name mesh length radius mass">
+  <xacro:macro name="simple_link" params="name mesh length radius mass com ixx ixy ixz iyy iyz izz">
     <link name="${name}">
       <visual>
         <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -36,10 +36,9 @@
         <geometry><cylinder radius="${radius}" length="${length}"/></geometry>
       </collision>
       <inertial>
-        <origin xyz="0 0 ${length / 2.0}"/>
+        <origin xyz="${com}" rpy="0 0 0"/>
         <mass value="${mass}"/>
-        <!-- 仮の対角慣性。実CADの質量特性へ置換する。 -->
-        <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/>
+        <inertia ixx="${ixx}" ixy="${ixy}" ixz="${ixz}" iyy="${iyy}" iyz="${iyz}" izz="${izz}"/>
       </inertial>
     </link>
   </xacro:macro>
@@ -55,23 +54,34 @@
       <geometry><box size="${base_width} ${base_depth} ${base_height}"/></geometry>
     </collision>
     <inertial>
-      <origin xyz="0 0 ${base_height / 2.0}"/>
+      <!-- SI units: xyz [m], mass [kg], inertia [kg*m^2]. -->
+      <origin xyz="0.02625 0 0.02298"/>
       <mass value="${base_mass}"/>
       <inertia
-        ixx="${base_mass * (base_depth * base_depth + base_height * base_height) / 12.0}"
-        ixy="0" ixz="0"
-        iyy="${base_mass * (base_width * base_width + base_height * base_height) / 12.0}"
-        iyz="0"
-        izz="${base_mass * (base_width * base_width + base_depth * base_depth) / 12.0}"/>
+        ixx="0.00019081731" ixy="0" ixz="-0.00004989058"
+        iyy="0.00028796266" iyz="-0.00000000001" izz="0.00035627357"/>
     </inertial>
   </link>
 
-  <xacro:simple_link name="$(arg prefix)link_1" mesh="link_1.STL" length="${link_1_length}" radius="0.045" mass="0.7"/>
-  <xacro:simple_link name="$(arg prefix)link_2" mesh="link_2.STL" length="${link_2_length}" radius="0.040" mass="0.8"/>
-  <xacro:simple_link name="$(arg prefix)link_3" mesh="link_3.STL" length="${link_3_length}" radius="0.038" mass="0.7"/>
-  <xacro:simple_link name="$(arg prefix)link_4" mesh="link_4.STL" length="${link_4_length}" radius="0.032" mass="0.4"/>
-  <xacro:simple_link name="$(arg prefix)link_5" mesh="link_5.STL" length="${link_5_length}" radius="0.030" mass="0.3"/>
-  <xacro:simple_link name="$(arg prefix)link_6" mesh="link_6.STL" length="${link_6_length}" radius="0.028" mass="0.25"/>
+  <!-- SI units: com [m], mass [kg], inertia [kg*m^2]. -->
+  <xacro:simple_link name="$(arg prefix)link_1" mesh="link_1.STL"
+    length="${link_1_length}" radius="0.045" mass="0.171" com="0 0.00065 0.03398"
+    ixx="0.000008341" ixy="0" ixz="0" iyy="0.000069106" iyz="0.00000045488" izz="0.000044876"/>
+  <xacro:simple_link name="$(arg prefix)link_2" mesh="link_2.STL"
+    length="${link_2_length}" radius="0.040" mass="0.198" com="0 0.00057 0.11297"
+    ixx="0.000246682" ixy="0" ixz="0" iyy="0.000221782" iyz="0.00000160896" izz="0.000060458"/>
+  <xacro:simple_link name="$(arg prefix)link_3" mesh="link_3.STL"
+    length="${link_3_length}" radius="0.038" mass="0.0964" com="-0.01069 0 0.05732"
+    ixx="0.000034014" ixy="0" ixz="-0.0000034117" iyy="0.000033740" iyz="0" izz="0.000022721"/>
+  <xacro:simple_link name="$(arg prefix)link_4" mesh="link_4.STL"
+    length="${link_4_length}" radius="0.032" mass="0.0976" com="0 0.00033 0.08310"
+    ixx="0.000071410" ixy="0" ixz="0" iyy="0.000066909" iyz="0.00000032505" izz="0.000012519"/>
+  <xacro:simple_link name="$(arg prefix)link_5" mesh="link_5.STL"
+    length="${link_5_length}" radius="0.030" mass="0.0903" com="-0.01157 0 0.04491"
+    ixx="0.000016557" ixy="0" ixz="-0.0000005606" iyy="0.000021010" iyz="0" izz="0.000015761"/>
+  <xacro:simple_link name="$(arg prefix)link_6" mesh="link_6.STL"
+    length="${link_6_length}" radius="0.028" mass="0.107" com="-0.00181 0.00041 0.02085"
+    ixx="0.000040762" ixy="0.0000002002" ixz="0.0000011507" iyy="0.000037924" iyz="0.00000801608" izz="0.000034796"/>
 
   <joint name="joint_1" type="revolute">
     <parent link="$(arg prefix)base_link"/><child link="$(arg prefix)link_1"/>
