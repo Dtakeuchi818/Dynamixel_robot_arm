@@ -26,6 +26,7 @@
 | `trajectory_enable` | Bool | 実行サーバの50 ms周期出力許可 |
 | `hardware/joint_commands` | JointState | router→driver/simulator |
 | `hardware/joint_states` | JointState | driver/simulator→controller・実行監視 |
+| `gripper/is_closed` | Bool | 校正済み実測位置の開閉状態（閉=true）。グリッパありの場合に毎周期配信 |
 | `applied_joint_command` | JointState | ドライバ適用済み目標 |
 | `diagnostics` | DiagnosticArray | 実機の通信、電流、温度、電圧、エラー |
 | `control_mode` | String | モード通知。TRANSIENT_LOCAL |

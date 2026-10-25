@@ -80,6 +80,8 @@ class MotorIoNode(Node):
         if self._teaching == 'manual' and not self.config.read_only and self._gravity is None:
             raise RuntimeError('manual教示にはread_only=trueが必要です')
         self._gripper_target = None
+        self._gripper_closed = 0
+        self._gripper_state_pub = self.create_publisher(Bool, 'gripper/is_closed', 10)
         self._gripper_inhibited = True
         if self._teaching == 'off' and self.config.gripper is not None and not self.config.read_only:
             self.create_subscription(String, 'control_mode', self._on_control_mode,
@@ -443,6 +445,11 @@ class MotorIoNode(Node):
                     self._environment_updated_at = monotonic()
                 self._last_snapshot = snapshot
                 self._publish_state(snapshot)
+                if self.config.gripper is not None:
+                    self._gripper_closed = binary(
+                        self.config.gripper.normalize(snapshot.joints['gripper_joint'].position),
+                        self._gripper_closed)
+                    self._gripper_state_pub.publish(Bool(data=bool(self._gripper_closed)))
                 if getattr(self, '_gravity_enabled', False):
                     now = monotonic()
                     currents = self._gravity.currents(snapshot, now - self._gravity_updated_at)
