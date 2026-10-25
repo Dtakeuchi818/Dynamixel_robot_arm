@@ -11,7 +11,14 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-`runtime_configs/teaching_gripper.example.yaml`をコピーし、ポート、ID、原点、向き、可動域を実機に合わせます。この例の開閉位置と電流値は校正値ではありません。`gripper`を実測で設定してください。
+`runtime_configs/teaching_gripper.example.yaml`をコピーし、ポート、ID、原点、向き、可動域を実機に合わせます。この例の開閉位置と電流値は校正値ではありません。`gripper`を実測で設定してください。通常運転用と教示用は別ファイルにし、開閉角と電流値は同じ値を使用します。
+
+```bash
+cp runtime_configs/teaching_gripper.example.yaml runtime_configs/teaching_gripper.yaml
+cp runtime_configs/teaching_gripper.example.yaml runtime_configs/follower_gripper.yaml
+```
+
+通常の`runtime_configs/follower.yaml`には`gripper_joint`はありますが、`gripper:`節はありません。グリッパを駆動する設定には、次のように`gripper_joint`の安全制限と`gripper:`の校正値の両方が必要です。
 
 ```yaml
 arm:
@@ -20,17 +27,93 @@ arm:
   torque_on_activate: false
   bus_watchdog_ms: 200
 
+joints:
+  # 他の6関節は省略。角度範囲だけdegで、速度とstepはrad単位。
+  - {name: gripper_joint, id: 7, model: XM430, expected_model_number: null,
+     direction: 1, zero_position_raw: 2048, gear_ratio: 1.0,
+     lower_limit_deg: -30.0, upper_limit_deg: 50.0,
+     velocity_limit: 1.0, max_command_step: 0.03, effort_per_ampere: 1.0}
+
 gripper:
   open_rad: -0.4
   closed_rad: 0.7
   goal_current_raw: 40
 ```
 
-`open_rad`と`closed_rad`は異なる可動域内の角度です。大小関係はどちらでも対応します。開閉速度は既存の`gripper_joint.velocity_limit`と`max_command_step`で制限します。
+各項目の意味は次のとおりです。
+
+| 設定 | 単位 | 内容 |
+|---|---:|---|
+| `gripper.open_rad` | rad | 開指令で移動する絶対関節角 |
+| `gripper.closed_rad` | rad | 閉指令で移動する絶対関節角 |
+| `gripper.goal_current_raw` | Dynamixelの生値 | 開閉・保持中に許可する電流。主に把持力の調整に使用 |
+| `gripper_joint.lower_limit_deg` / `upper_limit_deg` | deg | ソフトウェアが許可するグリッパ全体の安全可動域 |
+| `gripper_joint.velocity_limit` | rad/s | 最大角速度 |
+| `gripper_joint.max_command_step` | rad/通信更新 | 急激な位置指令を防ぐ1回あたりの最大変化量 |
+
+`open_rad`と`closed_rad`は異なる可動域内の角度です。大小関係はどちらでも対応します。例の`-0.4 rad`は約`-22.9 deg`、`0.7 rad`は約`40.1 deg`です。開閉速度は`gripper_joint.velocity_limit`と`max_command_step`の両方で制限します。
+
+### 開閉角度の校正
+
+先に`zero_position_raw`、`direction`、`gear_ratio`を校正してください。これらを後から変更すると、同じ実機姿勢に対応する`open_rad`と`closed_rad`も変わります。同じシリアルポートを使うlaunch、`check_motor`、バス走査をすべて停止し、アームを支持してから測定します。
+
+XM430/XM540では、Torque OFFのグリッパを手で希望する開位置に置き、次の読取り専用コマンドを実行します。
+
+```bash
+ros2 run dynamixel_arm_tools check_motor \
+  --config "$PWD/runtime_configs/follower_gripper.yaml" \
+  --joint gripper_joint
+```
+
+`--delta`と`--execute`を付けない限り、Torque、位置、EEPROMには書き込みません。出力された`position_rad`を記録し、希望する閉位置でも同じ操作を行います。`check_motor`の機種確認はXM430-W350/W210、XM540-W150/W270用です。それ以外の対応機種では、次のTorque OFFの手動教示起動で`joint_states`を読みます。
+
+```yaml
+arm:
+  read_only: true
+  torque_on_activate: false
+```
+
+```bash
+ros2 launch dynamixel_arm_bringup teach.launch.py \
+  config_file:="$PWD/runtime_configs/teaching_gripper.yaml" \
+  namespace:=follower gripper_mode:=manual
+
+# 別端末。name配列でgripper_jointと同じ添字のpositionを確認する。
+ros2 topic echo /follower/joint_states sensor_msgs/msg/JointState
+```
+
+機械的なストッパーへ押し付け続けないよう、実測した端から少し内側を目標にします。例えば実測端が開`-0.45 rad`、閉`0.75 rad`なら、余裕を持たせた設定例は次のようになります。余裕量は実機の組付け誤差、指先形状、必要ストロークから決めます。
+
+```yaml
+gripper:
+  open_rad: -0.40
+  closed_rad: 0.70
+```
+
+両方の値が`gripper_joint.lower_limit_deg`～`upper_limit_deg`内にあることを確認します。設定ファイルの構造、値の有限性、角度範囲は、実機へ接続せず次のコマンドで検査できます。この検査だけでは実機との対応や干渉の有無は確認できません。
+
+```bash
+ros2 run dynamixel_arm_tools inspect_config \
+  "$PWD/runtime_configs/follower_gripper.yaml"
+```
+
+### 把持力とTorqueの設定
+
+この実装ではNm単位のトルクを直接指定せず、`goal_current_raw`で電流を制限します。物体に接触して閉位置へ到達できない場合も、モータはこの電流制限の範囲で閉方向へ保持します。実際の指先力はリンク長、指先形状、摩擦、電源電圧などに依存するため、`goal_current_raw`をそのまま把持力[N]へ換算できません。
 
 駆動時は全軸Torque OFFの後、グリッパを電流ベース位置制御（Operating Mode 5）に設定し、Goal Currentを書き込み・読戻し検証します。対応範囲はXM430/XM540/XH540系です。モード変更は実機に残り、機種によってゲイン等もリセットされるため、既存の調整値がある場合は確認してください。同じモードなら再書込みしません。EEPROMのCurrent Limitは変更せず、設定電流が実機上限を超えると起動を拒否します。
 
-`goal_current_raw`は把持力[N]ではありません。XM430では1単位=2.69mAで、40は約108mAです。小さい値から実物に合わせて調整してください。対応レジスタとモードの意味は[ROBOTIS公式マニュアル](https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/)を参照してください。
+`goal_current_raw`は`1..2047`の整数で指定しますが、実際には実機EEPROMのCurrent Limit以下でなければ起動できません。XM430では1単位=2.69mAで、40は約108mAです。この値は例であり校正値ではありません。小さい値から開始し、軽い開閉、対象物の保持、長時間保持時の温度の順に確認しながら少しずつ上げてください。対応レジスタとモードの意味は[ROBOTIS公式マニュアル](https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/)を参照してください。
+
+`goal_current_raw`とTorque ON/OFFは別の設定です。用途ごとの`arm`設定は次のとおりです。
+
+| 用途 | `read_only` | `torque_on_activate` | 起動後のTorque |
+|---|---:|---:|---|
+| 通常運転・軌道再生 | `false` | `true` | 全軸ON |
+| キーボードグリッパ教示 | `false` | `false` | 6軸OFF、グリッパだけON |
+| グリッパを含む完全手動教示 | `true` | `false` | 全軸OFF |
+
+YAML変更後は、同じシリアルバスを使用するノードを停止してから再起動します。稼働中に設定ファイルを書き換えても、起動済みノードの校正角やGoal Currentは更新されません。
 
 ## キーボード教示（推奨）
 
@@ -49,6 +132,8 @@ ros2 run dynamixel_arm_tools gripper_keyboard --namespace /follower
 ```
 
 `o`で開、`c`で閉、`q`で端末を終了します。入力は二値の目標変更で、押し続ける必要はありません。端末終了後も最後の開閉目標を保持します。教示ノード終了時は全軸トルクOFFです。最初に`o`または`c`を明示入力するまで、グリッパの移動指令と`teaching_states`の配信は開始しません。
+
+初回確認では`gripper_joint.velocity_limit`と`max_command_step`を運用値より小さくし、指を挟まない状態で`o`と`c`を1回ずつ入力します。開閉方向、停止角、異音、引っ掛かりを確認してから速度と電流を段階的に上げます。
 
 記録は次のように行います。
 
