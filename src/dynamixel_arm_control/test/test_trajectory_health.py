@@ -81,6 +81,10 @@ def test_gripper_transport_is_binary_and_requires_calibration():
         goal.trajectory.points.append(point)
     data = TrajectoryServer.unpack(server, goal)
     assert data.gripper_targets == (0, 1)
+    server.config = replace(server.config, gripper=None)
+    with pytest.raises(ValueError, match='gripper校正'):
+        TrajectoryServer.unpack(server, goal)
+    server.config = replace(server.config, gripper=GripperConfig(-.4, .7))
     goal.trajectory.points[1].positions[6] = .5
     with pytest.raises(ValueError, match='二値'):
         TrajectoryServer.unpack(server, goal)

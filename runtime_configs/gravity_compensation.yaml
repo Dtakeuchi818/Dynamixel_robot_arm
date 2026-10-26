@@ -1,0 +1,51 @@
+# 起動許可フラグ。trueへの変更だけで実機校正が完了するわけではない。
+model_calibrated: true
+# このYAMLからの相対パス、または絶対パス。xacroは事前にURDFへ展開する。
+urdf_file: calibrated_arm.urdf
+gravity_base: [0.0, 0.0, -9.81]
+# 12 V仕様のストールトルク / ストール電流から求めた概算値（実測校正値ではない）。
+# Dynamixel出力軸でのNm/A。内蔵減速比は重ねて掛けない。
+# 出典: https://emanual.robotis.com/docs/en/dxl/x/
+# joint_1 XM540-W270: 10.6 / 4.4 = 2.409091 Nm/A
+# joint_2 XH540-W270:  9.9 / 4.9 = 2.020408 Nm/A
+# joint_3 XH540-W150:  7.1 / 4.9 = 1.448980 Nm/A
+# joint_4 XM430-W210:  3.0 / 2.3 = 1.304348 Nm/A
+# joint_5 XM430-W350:  4.1 / 2.3 = 1.782609 Nm/A
+# joint_6 XM430-W210:  3.0 / 2.3 = 1.304348 Nm/A
+joints:
+  joint_1:
+    torque_constant_nm_per_a: 2.409091
+    compensation_ratio: 0.5
+    max_current_a: 0.1
+    current_ramp_a_per_s: 0.2
+    damping_nm_s: 0.0
+  joint_2:
+    torque_constant_nm_per_a: 2.020408
+    compensation_ratio: 0.5
+    max_current_a: 0.1
+    current_ramp_a_per_s: 0.2
+    damping_nm_s: 0.05
+  joint_3:
+    torque_constant_nm_per_a: 1.448980
+    compensation_ratio: 0.5
+    max_current_a: 0.1
+    current_ramp_a_per_s: 0.2
+    damping_nm_s: 0.05
+  joint_4:
+    torque_constant_nm_per_a: 1.304348
+    compensation_ratio: 0.5
+    max_current_a: 0.1
+    current_ramp_a_per_s: 0.2
+    damping_nm_s: 0.0
+  joint_5:
+    torque_constant_nm_per_a: 1.782609
+    compensation_ratio: 0.5
+    max_current_a: 0.1
+    current_ramp_a_per_s: 0.2
+    damping_nm_s: 0.0
+  joint_6:
+    torque_constant_nm_per_a: 1.304348
+    compensation_ratio: 0.5
+    max_current_a: 0.1
+    current_ramp_a_per_s: 0.2
+    damping_nm_s: 0.0

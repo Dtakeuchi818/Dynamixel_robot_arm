@@ -76,6 +76,8 @@ class TrajectoryServer(Node):
         with_gripper = tuple(trajectory.joint_names) == JOINTS + ('gripper_target',)
         if tuple(trajectory.joint_names) != JOINTS and not with_gripper:
             raise ValueError('6関節をjoint_1〜joint_6の順で指定してください')
+        if with_gripper and self.config.gripper is None:
+            raise ValueError('グリッパ軌道にはconfigのgripper校正が必要です（gripper.open_rad / closed_rad）')
         if trajectory.header.stamp.sec or trajectory.header.stamp.nanosec:
             raise ValueError('未来・過去の絶対時刻指定には未対応です。stamp=0にしてください')
         if any(p.velocities or p.accelerations or p.effort for p in trajectory.points):
