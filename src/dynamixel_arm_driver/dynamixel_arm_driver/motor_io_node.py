@@ -21,9 +21,10 @@ from dynamixel_arm_core.gravity import GravityController
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from dynamixel_arm_core.gripper import binary
 
-from dynamixel_arm_core import DynamixelBus, load_arm_config
+from dynamixel_arm_core import DynamixelBus, ForwardKinematics, load_arm_config
 from dynamixel_arm_core.exceptions import DynamixelArmError, SafetyViolationError
 from dynamixel_arm_core.control_table import ENCODER_TICKS_PER_REVOLUTION
+from dynamixel_arm_core.joint_converter import JointConverter
 from dynamixel_arm_core.transport import DynamixelSdkTransport, FakeTransport
 from .position_recorder import PositionRecorder, default_position_csv_directory
 
@@ -50,6 +51,7 @@ class MotorIoNode(Node):
         self.declare_parameter("record_positions", False)
         self.declare_parameter("plot_positions", True)
         self.declare_parameter("position_csv_directory", default_position_csv_directory())
+        self.declare_parameter("robot_description", "")
         self._recorder = None
         self._plot_recorders = []
 
@@ -57,6 +59,11 @@ class MotorIoNode(Node):
         if not config_file:
             raise RuntimeError("config_fileパラメータを指定してください")
         self.config = load_arm_config(config_file)
+        description = str(self.get_parameter("robot_description").value)
+        self._kinematics = ForwardKinematics(description) if description else None
+        self._joint_by_name = {joint.name: joint for joint in self.config.joints}
+        self._position_raw_cache = {'tx': {}, 'rx': {}}
+        self._tool0_positions = {'tx': None, 'rx': None}
         if self.get_parameter("require_read_only").value and not self.config.read_only:
             raise RuntimeError("教示起動にはread_only=trueが必須です。Torque ONを拒否します")
         self._teaching = str(self.get_parameter('teaching_mode').value)
@@ -162,12 +169,25 @@ class MotorIoNode(Node):
         self.add_on_set_parameters_callback(self._set_recording_parameters)
 
     def _start_position_recording(self, directory: str, *, plot_positions: bool | None = None) -> None:
+        if self._kinematics is None:
+            raise ValueError('tool0位置の計算にrobot_descriptionパラメータが必要です')
+        missing = set(self._kinematics.joint_names) - set(self._joint_by_name)
+        if missing:
+            raise ValueError(f'robot_descriptionの関節がDynamixel設定にありません: {sorted(missing)}')
+        for event in ('tx', 'rx'):
+            self._tool0_positions[event] = self._calculate_tool0(self._position_raw_cache[event])
         if plot_positions is None:
             plot_positions = bool(self.get_parameter("plot_positions").value)
         self._recorder = PositionRecorder(directory, {
             "node": self.get_fully_qualified_name(),
             "config_file": str(self.get_parameter("config_file").value),
             "transport": "FAKE" if self.get_parameter("use_fake_transport").value else "SDK",
+            "tool0": {
+                "reference_frame": self._kinematics.root_link,
+                "target_frame": self._kinematics.target_link,
+                "position_unit": "m",
+                "model_source": "robot_description",
+            },
             "joints": {str(joint.motor_id): joint.name for joint in self.config.joints},
             "position_calibration": {
                 str(joint.motor_id): {
@@ -237,9 +257,33 @@ class MotorIoNode(Node):
                 return SetParametersResult(successful=False, reason=f"CSV開始失敗: {exc}")
         return SetParametersResult(successful=True)
 
-    def _record_position_event(self, *args) -> None:
-        if self._recorder is not None:
-            self._recorder.record(*args)
+    def _calculate_tool0(self, raw_positions) -> tuple[float, float, float] | None:
+        if self._kinematics is None:
+            return None
+        positions = {}
+        for name in self._kinematics.joint_names:
+            joint = self._joint_by_name[name]
+            if joint.motor_id not in raw_positions:
+                return None
+            positions[name] = JointConverter(joint).position_raw_to_rad(
+                raw_positions[joint.motor_id])
+        return self._kinematics.position(positions)
+
+    def _record_position_event(self, event, values, started, finished,
+                               sequence, command_sequence) -> None:
+        if event not in self._position_raw_cache:
+            return
+        self._position_raw_cache[event].update(values)
+        recorder = self._recorder
+        if recorder is None:
+            return
+        try:
+            self._tool0_positions[event] = self._calculate_tool0(
+                self._position_raw_cache[event])
+            recorder.record(event, values, started, finished, sequence, command_sequence,
+                            self._tool0_positions['tx'], self._tool0_positions['rx'])
+        except Exception as exc:
+            recorder.fail(f'tool0 position calculation failed: {exc}')
 
     def _check_recording(self) -> None:
         if self._recorder is not None and self._recorder.error:

@@ -59,7 +59,9 @@ class PositionRecorder:
         try:
             self._writer = csv.writer(self._file)
             self._writer.writerow(['elapsed_ns', 'event', 'sequence', 'command_sequence',
-                                   'motor_id', 'position_raw', 'io_start_ns', 'io_end_ns'])
+                                   'motor_id', 'position_raw', 'io_start_ns', 'io_end_ns',
+                                   'tool0_command_x_m', 'tool0_command_y_m', 'tool0_command_z_m',
+                                   'tool0_measured_x_m', 'tool0_measured_y_m', 'tool0_measured_z_m'])
             self._file.flush()
             self._write_metadata()
         except Exception:
@@ -72,18 +74,30 @@ class PositionRecorder:
         self.metadata_path.write_text(json.dumps(self.metadata, ensure_ascii=False, indent=2) + '\n',
                                       encoding='utf-8')
 
-    def record(self, event, values, started, finished, sequence, command_sequence):
+    def record(self, event, values, started, finished, sequence, command_sequence,
+               command_tool0=None, measured_tool0=None):
         with self._lock:
             if self._closed or self.error:
                 return
+            command_tool0 = command_tool0 or (None, None, None)
+            measured_tool0 = measured_tool0 or (None, None, None)
             rows = [(finished - self.started_ns, event, sequence, command_sequence,
-                     motor_id, raw, started - self.started_ns, finished - self.started_ns)
+                     motor_id, raw, started - self.started_ns, finished - self.started_ns,
+                     *command_tool0, *measured_tool0)
                     for motor_id, raw in values.items()]
             try:
                 self._queue.put_nowait(rows)
             except Full:
                 self.error = f'CSV queue full: event {sequence} was not recorded'
                 self._stop.set()
+
+    def fail(self, message: str) -> None:
+        """記録付帯処理の異常を通知し、制御処理へ例外を伝播させず停止する。"""
+
+        with self._lock:
+            if not self.error:
+                self.error = message
+            self._stop.set()
 
     def _run(self):
         try:

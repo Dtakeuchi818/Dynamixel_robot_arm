@@ -26,6 +26,7 @@ def generate_launch_description():
         Node(package="dynamixel_arm_driver", executable="motor_io_node",
              namespace=LaunchConfiguration("namespace"), output="screen",
              parameters=[{"config_file": LaunchConfiguration("config_file"),
+                          "robot_description": description,
                           "gravity_compensation": ParameterValue(LaunchConfiguration("gravity_compensation"), value_type=bool),
                           "gravity_config_file": LaunchConfiguration("gravity_config_file"),
                           "log_raw_states": ParameterValue(LaunchConfiguration("log_raw_states"), value_type=bool),

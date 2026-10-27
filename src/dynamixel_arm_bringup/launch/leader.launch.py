@@ -43,7 +43,7 @@ def generate_launch_description() -> LaunchDescription:
             executable="motor_io_node",
             namespace="leader",
             output="screen",
-            parameters=[{
+            parameters=[leader_description, {
                 "config_file": config_file,
                 "state_topic": "joint_states",
                 "use_fake_transport": ParameterValue(use_fake, value_type=bool),

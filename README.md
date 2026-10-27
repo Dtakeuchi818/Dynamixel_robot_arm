@@ -356,7 +356,7 @@ ros2 param set /follower/motor_io log_raw_states false  # OFF
 
 ### 送信・受信した位置の生値をCSVへ記録
 
-`motor_io_node` の `record_positions`（既定 `false`）をONにすると、Goal Position送信とPresent Position受信を同じCSVへ記録します。標準出力の設定とは独立しています。
+`motor_io_node` の `record_positions`（既定 `false`）をONにすると、Goal Position送信とPresent Position受信、および両者から順運動学で求めたtool0位置を同じCSVへ記録します。標準出力の設定とは独立しています。
 
 ```bash
 # 記録OFF中に保存先を指定（既定はリポジトリルート直下の arm_move_logs）
@@ -382,9 +382,14 @@ CSVの列は次のとおりです。1行が1モータ、同じ同期通信内の
 | `motor_id` | Dynamixel ID |
 | `position_raw` | 実際の送信・受信データから得た符号付き位置整数値 |
 | `io_start_ns` / `io_end_ns` | 記録開始から通信処理の開始／完了までの経過時間（ns） |
+| `tool0_command_x_m` / `tool0_command_y_m` / `tool0_command_z_m` | 最新のGoal Position指令から求めたtool0位置（URDFルートリンク基準、m） |
+| `tool0_measured_x_m` / `tool0_measured_y_m` / `tool0_measured_z_m` | 最新のPresent Position実測値から求めたtool0位置（URDFルートリンク基準、m） |
 
 送受信の時刻は共通の `monotonic_ns()` で取得し、OSの時刻補正の影響を避けます。JSONには開始時のUTC時刻（Unix ns）、単調増加時計の基準値、IDと関節名の対応を保存します。UTCと単調増加時計の基準値は連続して取得した概算の対応です。
 `command_sequence` で受信を直前の指令と対応付けられます。途中から記録を開始すると、記録開始前のTX番号を参照する場合があります。PC側SDK通信の開始・終了時刻であり、モータ内部の測定時刻や受信・到達を保証するものではありません。
+
+tool0位置はlaunchから渡される展開済みURDFと、Dynamixel設定の原点・方向・減速比を使用して計算します。各Present Position受信時に実測XYZを、各Goal Position送信時に指令XYZを更新し、各CSV行にはその時点で最新の両方を保存します。最初の完全な6軸値を得る前の列は空欄です。1通信内の各モータ行ではXYZ値が重複します。実際の基準・対象フレーム名と単位は同名JSONの `tool0` にも保存します。
+標準の `follower.launch.py`、`leader.launch.py`、`teach.launch.py` はURDFを自動で渡します。`motor_io_node` を単体または独自launchから起動してCSV記録する場合は、展開済みURDFを文字列パラメータ `robot_description` として渡してください。
 
 CSVは別スレッドで書き込みます。書込み失敗やキュー満杯時は記録を停止し、エラーを表示して `record_positions` を自動で `false` に戻します。モータ制御は継続します。JSONの `complete` と `error` で正常終了を確認できます。強制終了（SIGKILL）や電源断では終了処理・全データ保存は保証されません。
 

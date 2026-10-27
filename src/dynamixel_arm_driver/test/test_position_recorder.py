@@ -8,10 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from rclpy.parameter import Parameter
-
-from dynamixel_arm_driver.motor_io_node import MotorIoNode
 from dynamixel_arm_driver.position_recorder import PositionRecorder, default_position_csv_directory
+
+
+def Parameter(*args, **kwargs):
+    from rclpy.parameter import Parameter as RosParameter
+    return RosParameter(*args, **kwargs)
 
 
 def test_default_directory_is_repository_root_regardless_of_cwd(tmp_path, monkeypatch):
@@ -50,12 +52,26 @@ def test_csv_preserves_events_and_drains_on_close(tmp_path):
     assert rows[3]['position_raw'] == '-110'
     assert rows[2]['io_start_ns'] == '11'
     assert rows[2]['io_end_ns'] == rows[2]['elapsed_ns'] == '20'
+    assert rows[0]['tool0_command_x_m'] == ''
+    assert rows[0]['tool0_measured_z_m'] == ''
     metadata = json.loads(recorder.metadata_path.read_text())
     assert metadata['complete'] and metadata['transport'] == 'FAKE'
     assert metadata['start_utc_ns'] > 0
     other = PositionRecorder(str(tmp_path), {})
     other.close()
     assert other.path != recorder.path
+
+
+def test_csv_saves_latest_command_and_measured_tool0_positions(tmp_path):
+    recorder = PositionRecorder(str(tmp_path), {})
+    start = recorder.started_ns
+    recorder.record('rx', {1: 2048}, start, start + 1, 1, 0,
+                    (0.1, 0.2, 0.3), (0.4, 0.5, 0.6))
+    recorder.close()
+    with recorder.path.open() as stream:
+        row = next(csv.DictReader(stream))
+    assert [float(row[f'tool0_command_{axis}_m']) for axis in 'xyz'] == [0.1, 0.2, 0.3]
+    assert [float(row[f'tool0_measured_{axis}_m']) for axis in 'xyz'] == [0.4, 0.5, 0.6]
 
 
 def test_write_failure_does_not_escape_to_control(tmp_path):
@@ -94,18 +110,26 @@ def test_queue_overflow_is_reported_and_pending_events_saved(tmp_path):
 
 
 def make_node(tmp_path):
+    from dynamixel_arm_driver.motor_io_node import MotorIoNode
+
     settings = {'record_positions': False, 'plot_positions': False, 'position_csv_directory': str(tmp_path),
                 'config_file': 'test.yaml', 'use_fake_transport': True}
     node = SimpleNamespace(
         _recorder=None, _plot_recorders=[], _lock=threading.RLock(),
         config=SimpleNamespace(joints=[SimpleNamespace(motor_id=1, name='joint_1',
                                zero_position_raw=2048, direction=-1, gear_ratio=2.0)]),
+        _kinematics=SimpleNamespace(joint_names=('joint_1',), root_link='base_link',
+                                    target_link='tool0',
+                                    position=lambda positions: (positions['joint_1'], 2.0, 3.0)),
+        _joint_by_name={}, _position_raw_cache={'tx': {}, 'rx': {}},
+        _tool0_positions={'tx': None, 'rx': None},
         get_parameter=lambda name: SimpleNamespace(value=settings[name]),
         get_fully_qualified_name=lambda: '/follower/motor_io', get_logger=lambda: Mock(),
     )
+    node._joint_by_name = {joint.name: joint for joint in node.config.joints}
     for name in ('_start_position_recording', '_stop_position_recording',
                  '_set_recording_parameters', '_record_position_event', '_check_recording',
-                 '_finish_position_plots'):
+                 '_finish_position_plots', '_calculate_tool0'):
         setattr(node, name, getattr(MotorIoNode, name).__get__(node))
 
     def set_parameters(parameters):
@@ -127,6 +151,11 @@ def test_parameter_toggle_directory_validation_and_error_stop(tmp_path):
     node._record_position_event('rx', {1: 100}, first.started_ns, first.started_ns + 1, 1, None)
     assert node.set_parameters([Parameter('record_positions', value=False)])[0].successful
     assert node._recorder is None and first._csv_closed.is_set()
+    with first.path.open() as stream:
+        row = next(csv.DictReader(stream))
+    assert row['tool0_command_x_m'] == ''
+    assert float(row['tool0_measured_y_m']) == 2.0
+    assert float(row['tool0_measured_z_m']) == 3.0
     node._finish_position_plots(wait=True)
     assert node.set_parameters([Parameter('record_positions', value=True)])[0].successful
     second = node._recorder
@@ -139,6 +168,22 @@ def test_parameter_toggle_directory_validation_and_error_stop(tmp_path):
     node.set_parameters([Parameter('position_csv_directory', value=str(invalid))])
     assert not node.set_parameters([Parameter('record_positions', value=True)])[0].successful
     assert not settings['record_positions'] and node._recorder is None
+
+
+def test_position_events_keep_latest_command_and_measurement_xyz(tmp_path):
+    node, _settings = make_node(tmp_path)
+    assert node.set_parameters([Parameter('record_positions', value=True)])[0].successful
+    recorder = node._recorder
+    start = recorder.started_ns
+    node._record_position_event('tx', {1: 2048}, start, start + 1, 1, 1)
+    node._record_position_event('rx', {1: 2040}, start + 2, start + 3, 2, 1)
+    assert node.set_parameters([Parameter('record_positions', value=False)])[0].successful
+    with recorder.path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert float(rows[0]['tool0_command_x_m']) == 0.0
+    assert rows[0]['tool0_measured_x_m'] == ''
+    assert float(rows[1]['tool0_command_x_m']) == 0.0
+    assert float(rows[1]['tool0_measured_x_m']) != 0.0
 
 
 def test_plot_worker_does_not_block_csv_stop_and_shutdown_waits(tmp_path):

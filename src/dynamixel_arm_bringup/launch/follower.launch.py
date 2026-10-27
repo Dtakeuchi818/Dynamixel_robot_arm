@@ -64,7 +64,7 @@ def generate_launch_description() -> LaunchDescription:
             executable="motor_io_node",
             namespace="follower",
             output="screen",
-            parameters=[{
+            parameters=[robot_description, {
                 "config_file": config_file,
                 "use_fake_transport": ParameterValue(use_fake, value_type=bool),
                 "log_raw_states": ParameterValue(LaunchConfiguration("log_raw_states"), value_type=bool),
