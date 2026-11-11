@@ -1,0 +1,38 @@
+# これは構造例であり、ID・ポート・原点・向き・可動域は実機で必ず確認する。
+arm:
+  name: teaching
+  role: follower
+  read_only: false
+  # 現在角を目標値へコピーした後にTorque ONする。
+  torque_on_activate: true
+  bus_watchdog_ms: 200
+bus:
+  port: /dev/ttyUSB0
+  baudrate: 2000000
+  protocol_version: 2.0
+  read_timeout_ms: 20
+joints:
+  # expected_model_numberはXM430/XM540の型番確定後に設定する。
+  # lower_limit_deg / upper_limit_degは、0姿勢基準のROS関節角度[deg]で記入する。
+  # URDF用rad換算（rad = deg * pi / 180）:
+  # joint_1:       -90.0.. 90.0 deg = -1.570796327.. 1.570796327 rad
+  # joint_2:       -20.0.. 80.0 deg = -0.349065850.. 1.396263402 rad
+  # joint_3:       -10.0..110.0 deg = -0.174532925.. 1.919862177 rad
+  # joint_4:      -170.0..170.0 deg = -2.967059728.. 2.967059728 rad
+  # joint_5:       -70.0..100.0 deg = -1.221730476.. 1.745329252 rad
+  # joint_6:      -110.0..110.0 deg = -1.919862177.. 1.919862177 rad
+  # gripper_joint: -30.0.. 50.0 deg = -0.523598776.. 0.872664626 rad
+  - {name: joint_1, id: 1, model: XM540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -90.0, upper_limit_deg: 90.0, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
+  - {name: joint_2, id: 2, model: XH540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -20.0, upper_limit_deg: 80.0, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
+  - {name: joint_3, id: 3, model: XH540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -10.0, upper_limit_deg: 110.0, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
+  - {name: joint_4, id: 4, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -170.0, upper_limit_deg: 170.0, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+  - {name: joint_5, id: 5, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -70.0, upper_limit_deg: 100.0, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+  - {name: joint_6, id: 6, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -110.0, upper_limit_deg: 110.0, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+  - {name: gripper_joint, id: 7, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -41.0, upper_limit_deg: 50.0, velocity_limit: 2.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+
+# 実機で測定して書き換えること。以下は可動域内の例で開閉方向を保証しない。
+gripper:
+  open_rad: 0.78
+  closed_rad: -0.70
+  # Goal Current単位=2.69mA。実機に合わせて小さい値から調整。把持力[N]ではない。
+  goal_current_raw: 40

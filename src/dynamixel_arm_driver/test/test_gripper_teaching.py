@@ -6,7 +6,7 @@ from dataclasses import replace
 from dynamixel_arm_core import load_arm_config
 from dynamixel_arm_driver.motor_io_node import MotorIoNode
 
-CONFIG = Path(__file__).resolve().parents[3]/'runtime_configs/teaching_gripper.example.yaml'
+CONFIG = Path(__file__).resolve().parents[3]/'runtime_configs/teaching_gripper.yaml'
 
 
 def node(mode='keyboard'):
@@ -15,7 +15,11 @@ def node(mode='keyboard'):
     n._teaching = mode
     if mode == 'manual':
         n.config = replace(n.config, read_only=True)
+    n._gravity = None
+    n._teaching_hold = False
     n._torque_enabled = True
+    n._gripper_closed = 0
+    n._gripper_state_pub = MagicMock()
     n._gripper_target = 1
     n._environment_updated_at = None
     n._last_applied = {'gripper_joint': .2}
@@ -78,4 +82,31 @@ def test_fault_cancels_contact_goal_without_slew_and_inhibits_stale_commands():
     assert n._last_applied['gripper_joint'] == .2
     n.bus.write_positions.reset_mock()
     MotorIoNode._on_command(n, JointState(name=['gripper_joint'], position=[.7]))
+    n.bus.write_positions.assert_not_called()
+
+
+def test_hold_writes_current_pose_before_enabling_torque():
+    n = node()
+    n._gravity_enabled = False
+    response = SimpleNamespace(success=False, message='')
+    MotorIoNode._set_teaching_hold(n, SimpleNamespace(data=True), response)
+    assert response.success
+    calls = n.bus.mock_calls
+    write = next(i for i, c in enumerate(calls) if c[0] == 'write_positions')
+    enable = next(i for i, c in enumerate(calls) if c[0] == 'set_torque' and c.args == (True,))
+    assert write < enable
+    assert n._teaching_hold
+    n.bus.reset_mock()
+    MotorIoNode._set_teaching_hold(n, SimpleNamespace(data=False), response)
+    assert response.success
+    assert not n._teaching_hold
+    assert n.bus.set_torque.call_args_list[0].args == (False,)
+    assert n.bus.set_torque.call_args_list[-1].kwargs == {'names': ['gripper_joint']}
+
+
+def test_hold_rejects_read_only():
+    n = node('manual')
+    response = SimpleNamespace(success=False, message='')
+    MotorIoNode._set_teaching_hold(n, SimpleNamespace(data=True), response)
+    assert not response.success
     n.bus.write_positions.assert_not_called()

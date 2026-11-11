@@ -73,6 +73,7 @@ class MotorIoNode(Node):
                                              or self.config.gripper is None):
             raise RuntimeError('keyboard教示にはread_only=false, torque_on_activate=falseとgripper校正が必要です')
         self._gravity = None
+        self._teaching_hold = False
         self._gravity_enabled = False
         self._gravity_faulted = False
         gravity_file = str(self.get_parameter('gravity_config_file').value)
@@ -84,8 +85,8 @@ class MotorIoNode(Node):
             self._gravity = GravityController(gravity_file, self.config)
         if gravity_requested and self._gravity is None:
             raise RuntimeError('自重補償ONにはgravity_config_fileが必要です')
-        if self._teaching == 'manual' and not self.config.read_only and self._gravity is None:
-            raise RuntimeError('manual教示にはread_only=trueが必要です')
+        if self._teaching == 'manual' and self.config.torque_on_activate:
+            raise RuntimeError('manual教示にはtorque_on_activate=falseが必要です')
         self._gripper_target = None
         self._gripper_closed = 0
         self._gripper_state_pub = self.create_publisher(Bool, 'gripper/is_closed', 10)
@@ -161,6 +162,7 @@ class MotorIoNode(Node):
             self.destroy_node()
             raise
         self.create_service(SetBool, 'gravity_compensation/enable', self._set_gravity)
+        self.create_service(SetBool, 'teaching/hold', self._set_teaching_hold)
         self._timer = self.create_timer(1.0 / rate, self._update)
         # 制御診断の4項目を250msずつずらし、各項目は1秒周期で更新する。
         self._control_status_timer = self.create_timer(0.25, self._read_control_status)
@@ -398,9 +400,60 @@ class MotorIoNode(Node):
             self._gravity.reset()
         self.get_logger().info('自重補償 OFF・全軸Torque OFF')
 
+    def _set_teaching_hold(self, request, response):
+        with self._lock:
+            try:
+                if self._teaching == 'off' or self.config.read_only:
+                    raise SafetyViolationError('姿勢保持には教示モードとread_only=falseが必要です')
+                if self._gravity is not None:
+                    raise SafetyViolationError('姿勢保持は自重補償設定との併用に対応していません')
+                if request.data == self._teaching_hold:
+                    response.success = True
+                    return response
+                if request.data:
+                    self.bus.set_torque(False)
+                    self.bus.verify_torque(False)
+                    self._gravity_enabled = False
+                    self.bus.clear_watchdog()
+                    self.bus.ensure_position_control()
+                    if self.config.gripper is not None:
+                        self.bus.configure_gripper()
+                    snapshot = self.bus.read_snapshot()
+                    positions = {name: state.position for name, state in snapshot.joints.items()}
+                    for joint in self.config.joints:
+                        value = positions[joint.name]
+                        if not math.isfinite(value) or not joint.lower_limit <= value <= joint.upper_limit:
+                            raise SafetyViolationError(f'{joint.name}: 現在角が可動域外です')
+                    self._last_applied = self.bus.write_positions(positions)
+                    self.bus.configure_watchdog()
+                    self.bus.set_torque(True)
+                    self.bus.verify_torque(True)
+                    self._torque_enabled = True
+                    self._teaching_hold = True
+                else:
+                    self.bus.set_torque(False)
+                    self.bus.verify_torque(False)
+                    self._torque_enabled = False
+                    self._teaching_hold = False
+                    if self._teaching == 'keyboard':
+                        self.bus.set_torque(True, names=['gripper_joint'])
+                        self._torque_enabled = True
+                response.success = True
+                response.message = '姿勢保持 ON' if request.data else '教示状態へ復帰'
+            except Exception as exc:
+                if self._teaching != 'off' and not self.config.read_only and self._gravity is None:
+                    self.bus.set_torque(False)
+                    self._torque_enabled = False
+                    self._teaching_hold = False
+                response.success = False
+                response.message = str(exc)
+        return response
+
     def _set_gravity(self, request, response):
         with self._lock:
             try:
+                if self._teaching_hold:
+                    raise SafetyViolationError('姿勢保持中は自重補償を切り替えられません')
                 if self._gravity is None:
                     raise SafetyViolationError('gravity_config_fileを指定して教示ノードを起動してください')
                 if request.data:
@@ -500,6 +553,8 @@ class MotorIoNode(Node):
                     self.bus.write_gravity_currents(currents)
                     self._gravity.previous = currents
                     self._gravity_updated_at = now
+                if self._teaching_hold:
+                    return
                 if self._teaching != 'off':
                     if self.config.gripper is not None:
                         position = snapshot.joints['gripper_joint'].position
