@@ -23,3 +23,5 @@ source_configのハッシュとsource_topicをmetadataに記録できる。mappi
 scan_busはバス走査、inspect_configは通信せずYAML検査、check_motorは単軸の状態読出し・計画確認・明示実行。scripts/check_hardware_micro_motion.pyとdiagnosticsの既存測定記録は実機校正の根拠として残す。使用例は[初期実機確認](../first_hardware_check.md)。
 
 `gripper_keyboard`はo/cで二値目標を教示ドライバへ送る。`teach_repeat record --gripper`は`teaching_states`の実測角・目標を保存する。`TrajectoryClient.set_gripper(closed=True/False)`はアームを保持して開閉する。校正・起動条件は[グリッパ手順](../gripper_teaching.md)を参照。
+
+通常followerの待機中の`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](../manual_pose_adjustment.md)を参照してください。

@@ -8,7 +8,7 @@
 |---|---|---|
 | `/follower/execute_trajectory` | `control_msgs/action/FollowJointTrajectory` | 検査・排他・監視付き実行 |
 | `/follower/joint_states` | `sensor_msgs/msg/JointState` | 標準の現在関節状態 |
-| `/follower/arm_status` | `dynamixel_arm_interfaces/msg/ArmStatus` | HOLD / TRAJECTORY / FAULT / DISABLED、所有者 |
+| `/follower/arm_status` | `dynamixel_arm_interfaces/msg/ArmStatus` | HOLD / TRAJECTORY / FAULT / DISABLED / MANUAL_FREE / TORQUE_SWITCHING、所有者 |
 | `/follower/stop` | `dynamixel_arm_interfaces/srv/Stop` | FAULTへ移行 |
 | `/follower/recover` | `dynamixel_arm_interfaces/srv/Recover` | 原因除去後にHOLDへ復帰要求 |
 | `/follower/preview/joint_states` | `sensor_msgs/msg/JointState` | 表示専用。保存角度を時刻に合わせて配信、補間なし。実機指令には接続しない |
@@ -72,3 +72,5 @@ JSONの`metadata`は任意。記録CLIはsource_topic、mappingファイル名�
 ## 直接教示の自重補償
 
 `motor_io_node`は`gravity_compensation/enable`（`std_srvs/srv/SetBool`）を提供します。`data: true`でON、`false`で全軸Torque OFFと元の制御モード復元を行います。専用設定を読み込んだ教示ノードでのみ使用できます。デフォルトはOFFです。[設定と操作方法](gravity_compensation.md)を参照してください。
+
+通常followerの待機中の`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](manual_pose_adjustment.md)を参照してください。

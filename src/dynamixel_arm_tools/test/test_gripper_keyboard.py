@@ -10,6 +10,7 @@ from dynamixel_arm_tools import gripper_keyboard as keyboard
     (True, '\n', False), (False, '\n', True),
     (True, '\r', False), (False, '\r', True),
     (None, '\n', None), (None, 'o', False), (None, 'c', True),
+    (None, 'f', None), (None, 'h', None),
 ])
 def test_key_uses_measured_state(state, key, expected):
     node = MagicMock()
@@ -17,6 +18,8 @@ def test_key_uses_measured_state(state, key, expected):
     stream.read.side_effect = [key, 'q']
 
     def subscribe(message_type, topic, callback, depth):
+        if topic == 'control_mode':
+            return
         assert topic == 'gripper/is_closed'
         if state is not None:
             callback(Bool(data=state))
@@ -31,6 +34,10 @@ def test_key_uses_measured_state(state, key, expected):
          patch.object(keyboard.select, 'select', return_value=([stream], [], [])):
         ros.ok.return_value = True
         keyboard.main()
+    if key in ('f', 'h'):
+        client = node.create_client.return_value
+        client.call_async.assert_called_once()
+        assert client.call_async.call_args.args[0].data is (key == 'h')
     publisher = node.create_publisher.return_value
     if expected is None:
         publisher.publish.assert_not_called()

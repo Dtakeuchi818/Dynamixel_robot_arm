@@ -73,6 +73,8 @@ class MotorIoNode(Node):
                                              or self.config.gripper is None):
             raise RuntimeError('keyboard教示にはread_only=false, torque_on_activate=falseとgripper校正が必要です')
         self._gravity = None
+        self._manual_free = False
+        self._control_mode = "DISABLED"
         self._teaching_hold = False
         self._gravity_enabled = False
         self._gravity_faulted = False
@@ -91,7 +93,7 @@ class MotorIoNode(Node):
         self._gripper_closed = 0
         self._gripper_state_pub = self.create_publisher(Bool, 'gripper/is_closed', 10)
         self._gripper_inhibited = True
-        if self._teaching == 'off' and self.config.gripper is not None and not self.config.read_only:
+        if self._teaching == 'off' and not self.config.read_only:
             self.create_subscription(String, 'control_mode', self._on_control_mode,
                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._teaching_pub = self.create_publisher(JointStateMsg, 'teaching_states', 10)
@@ -163,6 +165,8 @@ class MotorIoNode(Node):
             raise
         self.create_service(SetBool, 'gravity_compensation/enable', self._set_gravity)
         self.create_service(SetBool, 'teaching/hold', self._set_teaching_hold)
+        if self.config.role == 'follower' and not self.config.read_only and self._teaching == 'off':
+            self.create_service(SetBool, 'hardware/manual_hold', self._set_manual_hold)
         self._timer = self.create_timer(1.0 / rate, self._update)
         # 制御診断の4項目を250msずつずらし、各項目は1秒周期で更新する。
         self._control_status_timer = self.create_timer(0.25, self._read_control_status)
@@ -400,6 +404,52 @@ class MotorIoNode(Node):
             self._gravity.reset()
         self.get_logger().info('自重補償 OFF・全軸Torque OFF')
 
+    def _set_manual_hold(self, request, response):
+        """アームだけを解放・現在姿勢で保持。グリッパの目標と通電は維持する。"""
+        with self._lock:
+            if self._control_mode not in {'HOLD', 'MANUAL_FREE', 'TORQUE_SWITCHING'}:
+                response.message = '待機・手動調整中のみ操作できます'
+                return response
+            names = [j.name for j in self.config.joints if j.name != 'gripper_joint']
+            self._manual_free = True  # 失敗時も外部指令を遮断する。
+            try:
+                self.bus.set_torque(False, names=names)
+                self.bus.verify_torque(False, names=names)
+                self._torque_enabled = False
+                if request.data:
+                    self.bus.clear_watchdog()
+                    snapshot = self.bus.read_snapshot()
+                    positions = {name: snapshot.joints[name].position for name in names}
+                    for joint in self.config.joints:
+                        if joint.name in positions:
+                            value = positions[joint.name]
+                            if not math.isfinite(value) or not joint.lower_limit <= value <= joint.upper_limit:
+                                raise SafetyViolationError(f'{joint.name}: 現在角が可動域外です。手で範囲内に戻してください')
+                    applied = self.bus.write_positions(positions)
+                    self._last_applied.update(applied)
+                    self.bus.configure_watchdog()
+                    self.bus.set_torque(True, names=names)
+                    self.bus.verify_torque(True, names=names)
+                    self._last_snapshot = snapshot
+                    self._last_command_time = monotonic()
+                    self._timed_out = False
+                    self._torque_enabled = True
+                    self._manual_free = False
+                    self._publish_applied(applied)
+                self._fault_message = ''
+                response.success = True
+                response.message = '状態: HOLD（現在姿勢で保持）' if request.data else '状態: MANUAL_FREE（アームを支えて姿勢を変更してください）'
+            except Exception as exc:
+                self._fault_message = str(exc)
+                response.message = str(exc)
+                try:
+                    self.bus.set_torque(False, names=names)
+                    self.bus.verify_torque(False, names=names)
+                except Exception as stop_exc:
+                    response.message += f'; Torque OFF確認失敗: {stop_exc}'
+                self._torque_enabled = False
+            return response
+
     def _set_teaching_hold(self, request, response):
         with self._lock:
             try:
@@ -472,8 +522,9 @@ class MotorIoNode(Node):
 
     def _on_control_mode(self, message):
         with self._lock:
+            self._control_mode = message.data
             self._gripper_inhibited = message.data != 'TRAJECTORY'
-            if message.data in ('FAULT', 'DISABLED') and self._last_snapshot is not None:
+            if self.config.gripper is not None and message.data in ('FAULT', 'DISABLED') and self._last_snapshot is not None:
                 # 接触中は実測と目標が離れる。ここでは通常のstep制限を通さず
                 # 実測を目標へコピーして、以前の閉指令を継続させない。
                 try:
@@ -500,6 +551,8 @@ class MotorIoNode(Node):
             return
 
         with self._lock:
+            if getattr(self, "_manual_free", False) or getattr(self, "_control_mode", "") in {"MANUAL_FREE", "TORQUE_SWITCHING"}:
+                return
             if self.config.gripper is not None and self._gripper_inhibited:
                 requested.pop('gripper_joint', None)
                 if not requested:
@@ -576,7 +629,7 @@ class MotorIoNode(Node):
                             self._last_applied.update(applied)
                             self._publish_applied(applied)
                     return
-                if self.config.read_only:
+                if self.config.read_only or getattr(self, "_manual_free", False):
                     return
                 timeout = float(self.get_parameter("command_timeout_sec").value)
                 if monotonic() - self._last_command_time > timeout and not self._timed_out:

@@ -11,11 +11,13 @@ from dynamixel_arm_interfaces.msg import ArmStatus
 from dynamixel_arm_interfaces.srv import AcquireControl, Recover, ReleaseControl, SetControlMode, Stop
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.callback_groups import ReentrantCallbackGroup
+from std_srvs.srv import SetBool
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
 
-MODES = {"DISABLED", "HOLD", "TRAJECTORY", "FAULT"}
+MODES = {"DISABLED", "HOLD", "TRAJECTORY", "FAULT", "MANUAL_FREE", "TORQUE_SWITCHING"}
 
 
 class ModeManager(Node):
@@ -26,8 +28,12 @@ class ModeManager(Node):
         self.declare_parameter("initial_mode", "HOLD")
         self.declare_parameter("default_lease_timeout_sec", 1.0)
         self._mode = str(self.get_parameter("initial_mode").value)
-        if self._mode not in MODES:
+        if self._mode not in {"HOLD", "TRAJECTORY", "DISABLED", "FAULT"}:
             raise RuntimeError(f"不明なinitial_modeです: {self._mode}")
+        self._manual_pending = False
+        self._manual_client = self.create_client(SetBool, "hardware/manual_hold")
+        self.create_service(SetBool, "manual_hold", self._manual_hold,
+                            callback_group=ReentrantCallbackGroup())
         self._owner = ""
         self._token = ""
         self._lease_timeout = float(self.get_parameter("default_lease_timeout_sec").value)
@@ -54,16 +60,53 @@ class ModeManager(Node):
         status.header.stamp = self.get_clock().now().to_msg()
         status.mode = self._mode
         status.control_owner = self._owner
-        status.ready = self._mode not in {"DISABLED", "FAULT"}
+        status.ready = self._mode in {"HOLD", "TRAJECTORY"}
         status.faulted = self._mode == "FAULT"
         status.message = self._fault_message or "正常"
         self._status_pub.publish(status)
 
+    async def _manual_hold(self, request, response):
+        target = 'HOLD' if request.data else 'MANUAL_FREE'
+        if self._manual_pending or self._token or self._mode not in {'HOLD', 'MANUAL_FREE'}:
+            response.message = '待機中・制御権未取得時のみ操作できます。先に動作を停止してください'
+            return response
+        if self._mode == target:
+            response.success = True
+            response.message = f'状態: {target}'
+            return response
+        if not self._manual_client.service_is_ready():
+            response.message = '実機の手動調整サービスが利用できません（simulatorは非対応）'
+            return response
+        self._manual_was_used = True
+        self._manual_pending = True
+        self._mode = 'TORQUE_SWITCHING'
+        self._publish_state()
+        try:
+            result = await self._manual_client.call_async(request)
+            response.success = result.success
+            response.message = result.message
+            # stopが割り込んだ場合にFAULTを上書きしない。
+            if self._mode == 'TORQUE_SWITCHING':
+                self._mode = target if result.success else 'FAULT'
+                if not result.success:
+                    self._fault_message = result.message
+        except Exception as exc:
+            self._mode = 'FAULT'
+            self._fault_message = str(exc)
+            response.message = str(exc)
+        finally:
+            self._manual_pending = False
+            self._publish_state()
+        return response
+
     def _acquire(self, request, response):
+        if self._manual_pending or self._mode in {'MANUAL_FREE', 'TORQUE_SWITCHING'}:
+            response.message = '手動調整中です。hで姿勢を保持してから実行してください'
+            return response
         if not request.owner.strip() or not math.isfinite(request.timeout_sec) or request.timeout_sec <= 0:
             response.message = "ownerと正の有限なtimeout_secが必要です"
             return response
-        if request.mode not in MODES - {"FAULT", "DISABLED"}:
+        if request.mode not in {"HOLD", "TRAJECTORY"}:
             response.message = f"取得できないモードです: {request.mode}"
             return response
         lease_alive = self._token and monotonic() - self._last_heartbeat <= self._lease_timeout
@@ -100,7 +143,7 @@ class ModeManager(Node):
         if request.token != self._token or not self._token:
             response.message = "制御トークンが一致しません"
             return response
-        if request.mode not in MODES - {"FAULT"}:
+        if request.mode not in {"HOLD", "TRAJECTORY", "DISABLED"}:
             response.message = f"不明または禁止されたモードです: {request.mode}"
             return response
         self._mode = request.mode
@@ -120,13 +163,16 @@ class ModeManager(Node):
         return response
 
     def _recover(self, request, response):
+        if self._manual_pending:
+            response.message = "トルク切替完了を待ってください"
+            return response
         if self._mode != "FAULT":
             response.message = "現在FAULTではありません"
             return response
         self._fault_message = ""
-        self._mode = "HOLD"
+        self._mode = "MANUAL_FREE" if getattr(self, "_manual_was_used", False) else "HOLD"
         response.success = True
-        response.message = f"{request.requester}の要求によりHOLDへ復旧しました"
+        response.message = f"{request.requester}の要求により{self._mode}へ復旧しました"
         self._publish_state()
         return response
 

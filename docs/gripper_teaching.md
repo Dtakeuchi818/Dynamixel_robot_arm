@@ -203,3 +203,5 @@ ros2 run dynamixel_arm_tools teach_repeat repeat /absolute/path/pick_place.json 
 実機での把持試験と学習済みモデルの性能評価は別途必要です。画像付き収録・学習は[LeRobot側の手順](../../LeRobot_VLA/docs/gripper_learning.md)を参照してください。
 
 自重補償付きの直接教示も利用できます。デフォルトはOFFです。専用の書込み可能設定を用い、手動教示・keyboard教示のどちらでも起動時引数またはサービスで切り替えます。[自重補償ガイド](gravity_compensation.md)を参照してください。
+
+通常followerの待機中の`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](manual_pose_adjustment.md)を参照してください。
