@@ -33,6 +33,6 @@ joints:
 # 実機で測定して書き換えること。以下は可動域内の例で開閉方向を保証しない。
 gripper:
   open_rad: 0.78
-  closed_rad: -0.70
+  closed_rad: -0.66
   # Goal Current単位=2.69mA。実機に合わせて小さい値から調整。把持力[N]ではない。
   goal_current_raw: 40
