@@ -70,19 +70,33 @@ class DynamixelSdkTransport(Transport):
 
     def sync_read(self, motor_ids: list[int], address: int, length: int) -> dict[int, bytes]:
         group = self._sdk.GroupSyncRead(self._port, self._packet, address, length)
-        for motor_id in motor_ids:
-            if not group.addParam(motor_id):
-                raise CommunicationError(f"Sync ReadへID {motor_id}を追加できません")
-        result = group.txRxPacket()
-        self._check(result)
-        values: dict[int, bytes] = {}
-        for motor_id in motor_ids:
-            if not group.isAvailable(motor_id, address, length):
-                raise CommunicationError(f"ID {motor_id}のSync Read結果がありません")
-            value = group.getData(motor_id, address, length)
-            values[motor_id] = int(value).to_bytes(length, "little", signed=False)
-        group.clearParam()
-        return values
+        try:
+            for motor_id in motor_ids:
+                if not group.addParam(motor_id):
+                    raise CommunicationError(f"Sync ReadへID {motor_id}を追加できません")
+            result = group.txRxPacket()
+            try:
+                self._check(result)
+            except CommunicationError as exc:
+                raise CommunicationError(
+                    f"{exc} (Sync Read: ids={motor_ids}, address={address}, length={length})"
+                ) from exc
+            values: dict[int, bytes] = {}
+            for motor_id in motor_ids:
+                if not group.isAvailable(motor_id, address, length):
+                    raise CommunicationError(f"ID {motor_id}のSync Read結果がありません")
+                # SDKのisAvailableは受信バッファの実長を検証しない。
+                received = len(group.data_dict[motor_id])
+                if received != length:
+                    raise CommunicationError(
+                        f"ID {motor_id}のSync Read受信長が不正: "
+                        f"address={address}, expected={length}, received={received}"
+                    )
+                value = group.getData(motor_id, address, length)
+                values[motor_id] = int(value).to_bytes(length, "little", signed=False)
+            return values
+        finally:
+            group.clearParam()
 
     def sync_write(self, values: dict[int, bytes], address: int, length: int) -> None:
         group = self._sdk.GroupSyncWrite(self._port, self._packet, address, length)
