@@ -192,7 +192,10 @@ class TrajectoryServer(Node):
                     pass
             if acquired:
                 try:
-                    self.arm.stop(str(exc))
+                    # fで制御権を取り消された実行の後処理から、手動調整をFAULTにしない。
+                    status = self.arm.status()
+                    if status.mode == 'TRAJECTORY' and status.control_owner == 'trajectory_executor':
+                        self.arm.stop(str(exc))
                 except Exception:
                     pass
             result.error_code = FJT.Result.PATH_TOLERANCE_VIOLATED

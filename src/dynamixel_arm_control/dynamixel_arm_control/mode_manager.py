@@ -67,8 +67,9 @@ class ModeManager(Node):
 
     async def _manual_hold(self, request, response):
         target = 'HOLD' if request.data else 'MANUAL_FREE'
-        if self._manual_pending or self._token or self._mode not in {'HOLD', 'MANUAL_FREE'}:
-            response.message = '待機中・制御権未取得時のみ操作できます。先に動作を停止してください'
+        allowed = {'HOLD', 'MANUAL_FREE'} if request.data else {'HOLD', 'MANUAL_FREE', 'TRAJECTORY', 'DISABLED', 'FAULT'}
+        if self._manual_pending or self._mode not in allowed or (request.data and self._token):
+            response.message = '切替中または姿勢保持へ移行できない状態です'
             return response
         if self._mode == target:
             response.success = True
@@ -77,6 +78,9 @@ class ModeManager(Node):
         if not self._manual_client.service_is_ready():
             response.message = '実機の手動調整サービスが利用できません（simulatorは非対応）'
             return response
+        # 解放要求を優先し、旧クライアントのrelease/mode変更/heartbeatを無効化する。
+        self._owner = ''
+        self._token = ''
         self._manual_was_used = True
         self._manual_pending = True
         self._mode = 'TORQUE_SWITCHING'

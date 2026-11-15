@@ -12,7 +12,7 @@ from dynamixel_arm_core.trajectory import Trajectory
 CONFIG = Path(__file__).resolve().parents[2]/'dynamixel_arm_bringup/config/follower.example.yaml'
 
 
-def run(monkeypatch, cancel_at=None, backend_error=False):
+def run(monkeypatch, cancel_at=None, backend_error=False, control_mode='TRAJECTORY'):
     clock = [0.]
     monkeypatch.setattr('dynamixel_arm_control.trajectory_server.monotonic', lambda:clock[0])
     monkeypatch.setattr('dynamixel_arm_control.trajectory_server.sleep', lambda duration:clock.__setitem__(0, clock[0]+duration))
@@ -23,6 +23,8 @@ def run(monkeypatch, cancel_at=None, backend_error=False):
     server.parameter.return_value = 2.
     server.unpack.return_value = data
     server.arm = MagicMock()
+    server.arm.status.return_value = SimpleNamespace(
+        mode=control_mode, control_owner='trajectory_executor' if control_mode == 'TRAJECTORY' else '')
     server.arm.observation.return_value = SimpleNamespace(position={f'joint_{i}':0. for i in range(1,7)})
     server.arm._wait_for_future.side_effect = lambda future, timeout:future
     result = FollowJointTrajectory.Result()
@@ -76,4 +78,11 @@ def test_failed_backend_stops_before_sending_gripper_events(monkeypatch):
     server, handle = run(monkeypatch, backend_error=True)
     handle.abort.assert_called_once()
     server.arm.stop.assert_called_once()
+    server.gripper_pub.publish.assert_not_called()
+
+
+def test_interrupted_trajectory_cleanup_preserves_manual_state(monkeypatch):
+    server, handle = run(monkeypatch, backend_error=True, control_mode='MANUAL_FREE')
+    handle.abort.assert_called_once()
+    server.arm.stop.assert_not_called()
     server.gripper_pub.publish.assert_not_called()

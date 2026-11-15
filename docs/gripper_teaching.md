@@ -204,4 +204,6 @@ ros2 run dynamixel_arm_tools teach_repeat repeat /absolute/path/pick_place.json 
 
 自重補償付きの直接教示も利用できます。デフォルトはOFFです。専用の書込み可能設定を用い、手動教示・keyboard教示のどちらでも起動時引数またはサービスで切り替えます。[自重補償ガイド](gravity_compensation.md)を参照してください。
 
-通常followerの待機中の`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](manual_pose_adjustment.md)を参照してください。
+通常followerの動作指令より優先する`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](manual_pose_adjustment.md)を参照してください。
+
+通常followerでも`gripper_keyboard`のEnter / `o` / `c`を利用できます。グリッパ校正と起動時Torque ONが必要です。待機・軌道実行・アーム手動調整中に操作でき、軌道の開閉指令と競合する場合は後から受理した指令が優先されます。詳細は[手動姿勢調整と通常followerのグリッパ操作](manual_pose_adjustment.md)を参照してください。

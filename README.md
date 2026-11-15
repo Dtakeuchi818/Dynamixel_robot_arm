@@ -161,7 +161,7 @@ ros2 run dynamixel_arm_tools teach_repeat record datasets/teach_002.json --topic
 
 直接教示では、教示用と再生用の原点・方向・減速比を一致させます。`--mapping`は不要です。
 
-記録終了後、**教示launchを終了してから**再生用の`follower.launch.py`を起動します。教示と再生は起動単位で切り替えます。通常followerの待機中には、[キーボードによる手動姿勢調整](docs/manual_pose_adjustment.md)も利用できます。
+記録終了後、**教示launchを終了してから**再生用の`follower.launch.py`を起動します。教示と再生は起動単位で切り替えます。通常followerでは動作中でも、[キーボードによる手動姿勢調整](docs/manual_pose_adjustment.md)も利用できます。
 
 ## 6. repeat：検査・確認・移動・再生する
 
@@ -421,4 +421,6 @@ PNG保存完了または失敗をログに表示します。描画失敗時もCS
 
 質量・重心を使う電流制御によって、直接教示中の重さを軽減できます。校正済みURDFと専用設定を用意し、`gravity_compensation:=true`または`/leader/gravity_compensation/enable`サービスでONにします。OFFでは全軸Torque OFFになります。準備・設定例・切替方法・異常時の扱いは[自重補償ガイド](docs/gravity_compensation.md)を参照してください。既存の教示起動はデフォルトで補償OFFのままです。
 
-通常followerの待機中に手で姿勢を変更する操作は、[手動姿勢調整](docs/manual_pose_adjustment.md)を参照してください。
+通常followerで動作中でも手で姿勢を変更する操作は、[手動姿勢調整](docs/manual_pose_adjustment.md)を参照してください。
+
+通常followerでも`ros2 run dynamixel_arm_tools gripper_keyboard --namespace /follower`でEnter / `o` / `c`によるグリッパ開閉が可能です（グリッパ校正・起動時Torque ONが必要）。アームの`f`による解放中も操作できます。軌道の開閉指令との優先順位などは[操作仕様](docs/manual_pose_adjustment.md#通常followerでのグリッパ開閉)を参照してください。

@@ -24,4 +24,4 @@ HOLD/FAULT/DISABLEDへの遷移時は最後に受信した実測位置を保持�
 
 グリッパ付きactionは末尾に二値の`gripper_target`を含む。trajectory_serverが6軸をJTCへ送り、グリッパは共通の経過時間で直前目標を保持して配信する。末尾の開閉時間を確保し、グリッパ到達誤差は把持成功条件にしない。詳細は[グリッパ手順](../gripper_teaching.md)。
 
-通常followerの待機中の`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](../manual_pose_adjustment.md)を参照してください。
+通常followerの動作指令より優先する`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](../manual_pose_adjustment.md)を参照してください。

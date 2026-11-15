@@ -60,8 +60,18 @@ def test_invalid_pose_never_enables_torque(value):
     n.bus.write_positions.assert_not_called()
 
 
-def test_trajectory_rejects_without_bus_access():
+def test_trajectory_rejects_hold_without_bus_access():
     n = node()
     n._control_mode = 'TRAJECTORY'
-    assert not call(n, False).success
+    assert not call(n, True).success
     n.bus.set_torque.assert_not_called()
+
+
+def test_free_overrides_trajectory_and_discards_following_commands():
+    n = node()
+    n._control_mode = 'TRAJECTORY'
+    assert call(n, False).success
+    n.bus.set_torque.assert_called_once_with(False, names=[f'joint_{i}' for i in range(1, 7)])
+    for _ in range(3):
+        MotorIoNode._on_command(n, SimpleNamespace(name=['joint_1'], position=[.5]))
+    n.bus.write_positions.assert_not_called()

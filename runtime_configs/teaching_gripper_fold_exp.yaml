@@ -24,9 +24,9 @@ joints:
   # gripper_joint: -30.0.. 50.0 deg = -0.523598776.. 0.872664626 rad
   - {name: joint_1, id: 1, model: XM540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -90.0, upper_limit_deg: 90.0, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
   - {name: joint_2, id: 2, model: XH540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -20.0, upper_limit_deg: 80.0, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
-  - {name: joint_3, id: 3, model: XH540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -10.0, upper_limit_deg: 110.0, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
+  - {name: joint_3, id: 3, model: XH540, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -10.0, upper_limit_deg: 120.0, velocity_limit: 0.7, max_command_step: 0.04, effort_per_ampere: 1.0}
   - {name: joint_4, id: 4, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -170.0, upper_limit_deg: 170.0, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
-  - {name: joint_5, id: 5, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -70.0, upper_limit_deg: 100.0, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
+  - {name: joint_5, id: 5, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -70.0, upper_limit_deg: 113.0, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
   - {name: joint_6, id: 6, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -110.0, upper_limit_deg: 110.0, velocity_limit: 1.0, max_command_step: 0.05, effort_per_ampere: 1.0}
   - {name: gripper_joint, id: 7, model: XM430, expected_model_number: null, direction: 1, zero_position_raw: 2048, gear_ratio: 1.0, lower_limit_deg: -41.0, upper_limit_deg: 50.0, velocity_limit: 2.0, max_command_step: 0.05, effort_per_ampere: 1.0}
 

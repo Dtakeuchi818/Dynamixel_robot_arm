@@ -73,4 +73,6 @@ JSONの`metadata`は任意。記録CLIはsource_topic、mappingファイル名�
 
 `motor_io_node`は`gravity_compensation/enable`（`std_srvs/srv/SetBool`）を提供します。`data: true`でON、`false`で全軸Torque OFFと元の制御モード復元を行います。専用設定を読み込んだ教示ノードでのみ使用できます。デフォルトはOFFです。[設定と操作方法](gravity_compensation.md)を参照してください。
 
-通常followerの待機中の`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](manual_pose_adjustment.md)を参照してください。
+通常followerの動作指令より優先する`f`（アーム解放）・`h`（現在姿勢保持）、追加モード・サービスの仕様は[手動姿勢調整](manual_pose_adjustment.md)を参照してください。
+
+通常followerの`/follower/gripper/closed`（`std_msgs/msg/Bool`）はキーボード開閉入力です。グリッパ校正・起動時Torque ON設定で有効になり、HOLD/TRAJECTORY/MANUAL_FREEで受理します。通常位置指令のグリッパ成分と最後に受理したものを優先します。

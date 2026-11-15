@@ -32,14 +32,14 @@ def test_manual_transition_and_idempotence():
         loop.close()
 
 
-def test_manual_rejects_acquire_and_busy_rejects_free():
+def test_manual_rejects_acquire_and_busy_rejects_hold():
     n = node('MANUAL_FREE')
     response = SimpleNamespace(accepted=False, message='')
     ModeManager._acquire(n, SimpleNamespace(), response)
     assert not response.accepted
     n._mode = 'TRAJECTORY'
     response = SimpleNamespace(success=False, message='')
-    asyncio.run(ModeManager._manual_hold(n, SimpleNamespace(data=False), response))
+    asyncio.run(ModeManager._manual_hold(n, SimpleNamespace(data=True), response))
     assert not response.success
     n._manual_client.call_async.assert_not_called()
 
@@ -71,3 +71,27 @@ def test_switching_blocks_new_requests():
     response = SimpleNamespace(accepted=False, message='')
     ModeManager._acquire(n, SimpleNamespace(), response)
     assert not response.accepted
+
+
+def test_free_revokes_active_owner_and_old_token_cannot_restore_motion():
+    n = node('TRAJECTORY')
+    n._owner = 'trajectory_executor'
+    n._token = 'old-token'
+    loop = asyncio.new_event_loop()
+    try:
+        result = loop.create_future()
+        result.set_result(SimpleNamespace(success=True, message='free'))
+        n._manual_client.call_async.return_value = result
+        response = SimpleNamespace(success=False, message='')
+        loop.run_until_complete(ModeManager._manual_hold(n, SimpleNamespace(data=False), response))
+        assert response.success
+        assert n._mode == 'MANUAL_FREE'
+        assert n._token == n._owner == ''
+        response = SimpleNamespace(success=False, message='')
+        ModeManager._release(n, SimpleNamespace(token='old-token'), response)
+        assert not response.success
+        ModeManager._set_mode(n, SimpleNamespace(token='old-token', mode='TRAJECTORY'), response)
+        assert not response.success
+        assert n._mode == 'MANUAL_FREE'
+    finally:
+        loop.close()

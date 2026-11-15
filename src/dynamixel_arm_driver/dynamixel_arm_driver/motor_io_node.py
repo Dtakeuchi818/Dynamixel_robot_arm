@@ -97,7 +97,9 @@ class MotorIoNode(Node):
             self.create_subscription(String, 'control_mode', self._on_control_mode,
                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._teaching_pub = self.create_publisher(JointStateMsg, 'teaching_states', 10)
-        if self._teaching == 'keyboard':
+        if self._teaching == 'keyboard' or (self._teaching == 'off' and self.config.role == 'follower'
+                                             and not self.config.read_only and self.config.gripper is not None
+                                             and self.config.torque_on_activate):
             self.create_subscription(Bool, 'gripper/closed', self._on_gripper, 10)
         use_fake = bool(self.get_parameter("use_fake_transport").value)
         if use_fake:
@@ -407,7 +409,7 @@ class MotorIoNode(Node):
     def _set_manual_hold(self, request, response):
         """アームだけを解放・現在姿勢で保持。グリッパの目標と通電は維持する。"""
         with self._lock:
-            if self._control_mode not in {'HOLD', 'MANUAL_FREE', 'TORQUE_SWITCHING'}:
+            if request.data and self._control_mode not in {'HOLD', 'MANUAL_FREE', 'TORQUE_SWITCHING'}:
                 response.message = '待機・手動調整中のみ操作できます'
                 return response
             names = [j.name for j in self.config.joints if j.name != 'gripper_joint']
@@ -524,6 +526,8 @@ class MotorIoNode(Node):
         with self._lock:
             self._control_mode = message.data
             self._gripper_inhibited = message.data != 'TRAJECTORY'
+            if message.data in ('FAULT', 'DISABLED'):
+                self._gripper_target = None
             if self.config.gripper is not None and message.data in ('FAULT', 'DISABLED') and self._last_snapshot is not None:
                 # 接触中は実測と目標が離れる。ここでは通常のstep制限を通さず
                 # 実測を目標へコピーして、以前の閉指令を継続させない。
@@ -537,7 +541,20 @@ class MotorIoNode(Node):
 
     def _on_gripper(self, message):
         with self._lock:
+            if self._teaching == 'off' and self._control_mode not in {'HOLD', 'TRAJECTORY', 'MANUAL_FREE'}:
+                self.get_logger().warning('現在のモードではキーボードによるグリッパ操作を受け付けません')
+                return
             self._gripper_target = int(message.data)
+
+    def _apply_keyboard_gripper(self):
+        # 実測位置ではなく前回送信値を基準にし、接触中も速度制限を維持する。
+        joint = self._joint_by_name['gripper_joint']
+        previous = self._last_applied['gripper_joint']
+        target = self.config.gripper.position(self._gripper_target)
+        step = min(joint.max_command_step, joint.velocity_limit / float(self.get_parameter('update_rate_hz').value))
+        applied = self.bus.write_positions({'gripper_joint': min(max(target, previous-step), previous+step)})
+        self._last_applied.update(applied)
+        self._publish_applied(applied)
 
     def _on_command(self, message: JointStateMsg) -> None:
         """関節名付き位置指令を検証し、変化量を制限して実機へ送る。"""
@@ -573,6 +590,9 @@ class MotorIoNode(Node):
             try:
                 applied = self.bus.write_positions(limited)
                 self._last_applied.update(applied)
+                if 'gripper_joint' in requested:
+                    # 通常指令とキーボードは、後から受理したグリッパ指令を優先する。
+                    self._gripper_target = None
                 self._last_command_time = monotonic()
                 self._timed_out = False
                 self._fault_message = ""
@@ -629,6 +649,10 @@ class MotorIoNode(Node):
                             self._last_applied.update(applied)
                             self._publish_applied(applied)
                     return
+                if (self._teaching == 'off' and not self.config.read_only and self.config.gripper is not None
+                        and self._gripper_target is not None
+                        and self._control_mode in {'HOLD', 'TRAJECTORY', 'MANUAL_FREE'}):
+                    self._apply_keyboard_gripper()
                 if self.config.read_only or getattr(self, "_manual_free", False):
                     return
                 timeout = float(self.get_parameter("command_timeout_sec").value)
